@@ -9,7 +9,7 @@ import { StyleSheet, View } from 'react-native';
 import { SafeBarChart } from '@/components/SafeCharts';
 import { Button, Card, Text, useTheme } from 'react-native-paper';
 import { resolveFeatureAccess } from '@/services/accessService';
-import { useFocusEffect } from '@react-navigation/native';
+import { useLiveRefresh } from '@/hooks/useLiveRefresh';
 import { router } from 'expo-router';
 
 function hourLabel(hour: number) {
@@ -41,11 +41,7 @@ export default function AdvancedInsights() {
       });
   }, []);
 
-  useFocusEffect(
-    useCallback(() => {
-      load();
-    }, [load]),
-  );
+  useLiveRefresh(load);
 
   if (!allowed) {
     return (

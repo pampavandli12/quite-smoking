@@ -16,6 +16,7 @@ import {
   getCurrencySymbolName,
   type CurrencyCode,
 } from '@/utils/currency';
+import { emitDataChange } from '@/services/dataEvents';
 import { router } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
@@ -74,6 +75,7 @@ export default function SmokingSetupScreen() {
         parsed.costPerCigarette,
       );
       if (result?.success) {
+        emitDataChange('preferences');
         router.replace('/');
       } else {
         setMessage('We could not save this yet. Your entries are still here—try again.');

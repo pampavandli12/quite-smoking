@@ -269,14 +269,18 @@ export async function deleteSmokingLog(
 }
 
 // Get smoking statistics for today
+async function readTodayStats() {
+  const today = new Date();
+  const startOfDay = new Date(today.setHours(0, 0, 0, 0)).toISOString();
+  const endOfDay = new Date(today.setHours(23, 59, 59, 999)).toISOString();
+
+  const count = await countSmokingLogsBetween(startOfDay, endOfDay);
+  return count;
+}
+
 export async function getTodayStats() {
   try {
-    const today = new Date();
-    const startOfDay = new Date(today.setHours(0, 0, 0, 0)).toISOString();
-    const endOfDay = new Date(today.setHours(23, 59, 59, 999)).toISOString();
-
-    const count = await getSmokingCountByDateRange(startOfDay, endOfDay);
-    return count;
+    return await readTodayStats();
   } catch (error) {
     console.error("Error fetching today's stats:", error);
     return 0;
@@ -307,23 +311,27 @@ export async function getWeekStats() {
 }
 
 // Get daily breakdown for the week
+async function readWeeklyBreakdown() {
+  const today = new Date();
+  const startOfWeek = new Date(today);
+  startOfWeek.setDate(today.getDate() - today.getDay());
+  startOfWeek.setHours(0, 0, 0, 0);
+  const endOfWeek = new Date(startOfWeek);
+  endOfWeek.setDate(startOfWeek.getDate() + 6);
+  endOfWeek.setHours(23, 59, 59, 999);
+
+  const rows = await getBucketCounts(
+    `CAST(strftime('%w', ${TIMESTAMP_SECONDS_SQL}, 'unixepoch', 'localtime') AS INTEGER)`,
+    startOfWeek,
+    endOfWeek,
+  );
+
+  return fillCounts(7, rows);
+}
+
 export async function getWeeklyBreakdown() {
   try {
-    const today = new Date();
-    const startOfWeek = new Date(today);
-    startOfWeek.setDate(today.getDate() - today.getDay());
-    startOfWeek.setHours(0, 0, 0, 0);
-    const endOfWeek = new Date(startOfWeek);
-    endOfWeek.setDate(startOfWeek.getDate() + 6);
-    endOfWeek.setHours(23, 59, 59, 999);
-
-    const rows = await getBucketCounts(
-      `CAST(strftime('%w', ${TIMESTAMP_SECONDS_SQL}, 'unixepoch', 'localtime') AS INTEGER)`,
-      startOfWeek,
-      endOfWeek,
-    );
-
-    return fillCounts(7, rows);
+    return await readWeeklyBreakdown();
   } catch (error) {
     console.error('Error fetching weekly breakdown:', error);
     return [0, 0, 0, 0, 0, 0, 0];
@@ -331,22 +339,26 @@ export async function getWeeklyBreakdown() {
 }
 
 // Get today's logs with timestamps
+async function readTodayLogs() {
+  const today = new Date();
+  const startOfDay = new Date(today.setHours(0, 0, 0, 0));
+  const endOfDay = new Date(today.setHours(23, 59, 59, 999));
+
+  return await dbGetAllAsync<SmokingLogTimestampRow>(
+    `
+      SELECT id, timestamp
+      FROM smoking_log
+      WHERE ${VALID_TIMESTAMP_SQL}
+        AND ${TIMESTAMP_MS_SQL} BETWEEN ? AND ?
+      ORDER BY ${TIMESTAMP_MS_SQL} ASC, id ASC
+    `,
+    [startOfDay.getTime(), endOfDay.getTime()],
+  );
+}
+
 export async function getTodayLogs() {
   try {
-    const today = new Date();
-    const startOfDay = new Date(today.setHours(0, 0, 0, 0));
-    const endOfDay = new Date(today.setHours(23, 59, 59, 999));
-
-    return await dbGetAllAsync<SmokingLogTimestampRow>(
-      `
-        SELECT id, timestamp
-        FROM smoking_log
-        WHERE ${VALID_TIMESTAMP_SQL}
-          AND ${TIMESTAMP_MS_SQL} BETWEEN ? AND ?
-        ORDER BY ${TIMESTAMP_MS_SQL} ASC, id ASC
-      `,
-      [startOfDay.getTime(), endOfDay.getTime()],
-    );
+    return await readTodayLogs();
   } catch (error) {
     console.error("Error fetching today's logs:", error);
     return [];
@@ -354,17 +366,21 @@ export async function getTodayLogs() {
 }
 
 // Get yesterday's count
+async function readYesterdayStats() {
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const startOfDay = new Date(yesterday.setHours(0, 0, 0, 0)).toISOString();
+  const endOfDay = new Date(
+    yesterday.setHours(23, 59, 59, 999),
+  ).toISOString();
+
+  const count = await countSmokingLogsBetween(startOfDay, endOfDay);
+  return count;
+}
+
 export async function getYesterdayStats() {
   try {
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-    const startOfDay = new Date(yesterday.setHours(0, 0, 0, 0)).toISOString();
-    const endOfDay = new Date(
-      yesterday.setHours(23, 59, 59, 999),
-    ).toISOString();
-
-    const count = await getSmokingCountByDateRange(startOfDay, endOfDay);
-    return count;
+    return await readYesterdayStats();
   } catch (error) {
     console.error("Error fetching yesterday's stats:", error);
     return 0;
@@ -488,20 +504,24 @@ export async function getYearlyBreakdown() {
 }
 
 // --- User smoking settings (cigarettes per day & cost) ---
+async function readSmokingSettings() {
+  return await dbGetFirstAsync<SmokingSettingsRow>(
+    `
+      SELECT
+        id,
+        cigarettes_per_day as cigarettesPerDay,
+        cost_per_cigarette_cents as costPerCigaretteCents,
+        created_at as createdAt
+      FROM user_smoking_settings
+      ORDER BY created_at DESC, id DESC
+      LIMIT 1
+    `,
+  );
+}
+
 export async function getSmokingSettings() {
   try {
-    return await dbGetFirstAsync<SmokingSettingsRow>(
-      `
-        SELECT
-          id,
-          cigarettes_per_day as cigarettesPerDay,
-          cost_per_cigarette_cents as costPerCigaretteCents,
-          created_at as createdAt
-        FROM user_smoking_settings
-        ORDER BY created_at DESC, id DESC
-        LIMIT 1
-      `,
-    );
+    return await readSmokingSettings();
   } catch (error) {
     console.error('Error fetching smoking settings:', error);
     return null;
@@ -595,66 +615,85 @@ export async function getTop5Triggers() {
 }
 
 // Calculate consecutive non-smoking days streak
+async function readNonSmokingStreak() {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  const rows = await dbGetAllAsync<SmokedDayRow>(
+    `
+      SELECT DISTINCT strftime(
+        '%Y-%m-%d',
+        ${TIMESTAMP_SECONDS_SQL},
+        'unixepoch',
+        'localtime'
+      ) as day
+      FROM smoking_log
+      WHERE ${VALID_TIMESTAMP_SQL}
+      ORDER BY day ASC
+    `,
+  );
+
+  // If there are no valid logs yet, user hasn't started tracking
+  if (!rows || rows.length === 0) {
+    return 0;
+  }
+
+  const smokedDays = new Set(rows.map((row) => row.day));
+  const todayKey = formatLocalDateKey(today);
+
+  // If smoked today, streak is 0
+  if (smokedDays.has(todayKey)) {
+    return 0;
+  }
+
+  // Count consecutive non-smoking days going backwards from yesterday
+  let streak = 0;
+  let checkDate = new Date(today);
+  checkDate.setDate(checkDate.getDate() - 1); // Start from yesterday
+
+  // Determine earliest valid log date so we don't count before tracking began
+  const earliestLogDay = rows[0].day;
+
+  while (true) {
+    const checkDay = formatLocalDateKey(checkDate);
+
+    // If we've gone before the earliest log, stop counting — user hadn't started
+    if (checkDay < earliestLogDay) break;
+
+    if (smokedDays.has(checkDay)) {
+      break; // Found a day with smoking, stop counting
+    }
+
+    streak++;
+    checkDate.setDate(checkDate.getDate() - 1);
+
+    // Safety cap
+    if (streak > 10000) break;
+  }
+
+  return streak;
+}
+
 export async function getNonSmokingStreak() {
   try {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    const rows = await dbGetAllAsync<SmokedDayRow>(
-      `
-        SELECT DISTINCT strftime(
-          '%Y-%m-%d',
-          ${TIMESTAMP_SECONDS_SQL},
-          'unixepoch',
-          'localtime'
-        ) as day
-        FROM smoking_log
-        WHERE ${VALID_TIMESTAMP_SQL}
-        ORDER BY day ASC
-      `,
-    );
-
-    // If there are no valid logs yet, user hasn't started tracking
-    if (!rows || rows.length === 0) {
-      return 0;
-    }
-
-    const smokedDays = new Set(rows.map((row) => row.day));
-    const todayKey = formatLocalDateKey(today);
-
-    // If smoked today, streak is 0
-    if (smokedDays.has(todayKey)) {
-      return 0;
-    }
-
-    // Count consecutive non-smoking days going backwards from yesterday
-    let streak = 0;
-    let checkDate = new Date(today);
-    checkDate.setDate(checkDate.getDate() - 1); // Start from yesterday
-
-    // Determine earliest valid log date so we don't count before tracking began
-    const earliestLogDay = rows[0].day;
-
-    while (true) {
-      const checkDay = formatLocalDateKey(checkDate);
-
-      // If we've gone before the earliest log, stop counting — user hadn't started
-      if (checkDay < earliestLogDay) break;
-
-      if (smokedDays.has(checkDay)) {
-        break; // Found a day with smoking, stop counting
-      }
-
-      streak++;
-      checkDate.setDate(checkDate.getDate() - 1);
-
-      // Safety cap
-      if (streak > 10000) break;
-    }
-
-    return streak;
+    return await readNonSmokingStreak();
   } catch (error) {
     console.error('Error calculating non-smoking streak:', error);
     return 0;
   }
+}
+
+// Same numbers as the getters above, but a failed read rejects instead of returning 0,
+// so Home and the widgets never present an error as a smoke-free day.
+export async function readHomeStats() {
+  const [today, yesterday, logs, weekly, streak, settings] = await Promise.all([
+    readTodayStats(),
+    readYesterdayStats(),
+    readTodayLogs(),
+    readWeeklyBreakdown(),
+    readNonSmokingStreak(),
+    readSmokingSettings(),
+  ]);
+
+  return { today, yesterday, logs, weekly, streak, settings };
 }
