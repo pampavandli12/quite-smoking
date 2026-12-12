@@ -192,6 +192,12 @@ export default function RootLayout() {
           <Stack.Screen name="index" />
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="history" />
+          <Stack.Protected guard={__DEV__}>
+            <Stack.Screen
+              name="widget-preview"
+              options={{ headerShown: true, title: 'Widget Preview' }}
+            />
+          </Stack.Protected>
         </Stack>
       </ThemeProvider>
     </PaperProvider>
