@@ -94,9 +94,39 @@ async function ensureProductSchema() {
   }
 }
 
-// Initialize database tables
-export async function initializeDatabase() {
+// Reloading a development build leaks the old SQLite connection on Android
+// (expo-sqlite < 58.0.11). If it was mid-read, it holds a lock that makes every later
+// write fail with "database is locked" until the app process is killed. With WAL,
+// readers don't block writers. Release builds never reload, so their file is untouched.
+async function tolerateLeakedDevConnections() {
   try {
+    await dbExecAsync('PRAGMA journal_mode = WAL');
+  } catch (error) {
+    console.warn(
+      'Could not enable WAL. If saving fails, force-stop the app and reopen it:',
+      error,
+    );
+  }
+}
+
+let initialization: Promise<boolean> | null = null;
+
+// The app and the home-screen widget's background task can both start first, sometimes
+// at the same moment. Share one run so migrations are never applied twice; a failed
+// run is forgotten so the next caller can retry.
+export function initializeDatabase(): Promise<boolean> {
+  initialization ??= prepareDatabase().then((ready) => {
+    if (!ready) initialization = null;
+    return ready;
+  });
+  return initialization;
+}
+
+async function prepareDatabase() {
+  try {
+    if (__DEV__) {
+      await tolerateLeakedDevConnections();
+    }
     await dbExecAsync(CREATE_TABLES_SQL);
 
     const versionRow = await dbGetFirstAsync<{ userVersion: number }>(
