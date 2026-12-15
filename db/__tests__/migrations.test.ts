@@ -8,6 +8,7 @@ import {
   MIGRATION_3_SQL,
   MIGRATION_4_SQL,
   MIGRATION_5_SQL,
+  MIGRATION_6_SQL,
   NORMALIZE_LEGACY_TIMESTAMPS_SQL,
 } from '../migrations';
 
@@ -220,7 +221,7 @@ describe('database migration', () => {
     expect(plan).toContain('idx_smoking_log_timestamp_normalized');
   });
 
-  test('additive roadmap schema preserves populated version-one data', () => {
+  test('additive roadmap schema preserves data and removes the legacy flag', () => {
     database.exec(`
       INSERT INTO smoking_log (timestamp) VALUES (1753439400000);
       INSERT INTO smoking_log_triggers (log_id, trigger) VALUES (1, 'stress');
@@ -239,6 +240,8 @@ describe('database migration', () => {
     database.exec(MIGRATION_3_SQL);
     database.exec(MIGRATION_4_SQL);
     database.exec(MIGRATION_5_SQL);
+    database.exec(MIGRATION_6_SQL);
+    database.exec(MIGRATION_6_SQL);
 
     expect(database.prepare('SELECT COUNT(*) AS count FROM smoking_log').get())
       .toEqual({ count: 1 });
@@ -252,7 +255,7 @@ describe('database migration', () => {
       database.prepare(
         `SELECT value FROM app_metadata WHERE key = 'legacy_access'`,
       ).get(),
-    ).toEqual({ value: 'true' });
+    ).toBeUndefined();
 
     const tables = database
       .prepare(

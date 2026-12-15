@@ -224,7 +224,7 @@ export default function StatsPage() {
     if (period !== 'week') {
       const access = await resolveFeatureAccess();
       if (!access.canViewFullExistingStats) {
-        router.push('/?paywall=true');
+        router.push('/?paywall=true&placement=feature');
         return;
       }
     }

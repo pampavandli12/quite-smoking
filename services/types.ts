@@ -2,7 +2,7 @@ export type MutationResult<T = undefined> =
   | { success: true; data: T }
   | { success: false; error: unknown };
 
-export type AccessTier = 'free' | 'legacy' | 'premium';
+export type AccessTier = 'free' | 'premium';
 
 export type FeatureAccess = {
   tier: AccessTier;

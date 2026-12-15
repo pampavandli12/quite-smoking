@@ -60,7 +60,7 @@ export default function AdvancedInsights() {
           <Text style={[styles.copy, { color: theme.colors.onSurfaceVariant }]}>
             Premium identifies peak-risk hours and which coping strategies work best for you.
           </Text>
-          <Button mode='outlined' onPress={() => router.push('/?paywall=true')}>
+          <Button mode='outlined' onPress={() => router.push('/?paywall=true&placement=feature')}>
             See Premium
           </Button>
         </Card.Content>

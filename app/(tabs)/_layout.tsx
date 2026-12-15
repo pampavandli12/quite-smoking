@@ -1,5 +1,6 @@
 import CustomTabBar from '@/components/CustomTabBar';
 import { AppSymbol } from '@/components/AppSymbol';
+import { useRecurringPaywall } from '@/hooks/useRecurringPaywall';
 import { Tabs } from 'expo-router';
 import { useTheme } from 'react-native-paper';
 
@@ -29,6 +30,7 @@ function StatsIcon({
 
 export default function TabLayout() {
   const theme = useTheme();
+  useRecurringPaywall();
 
   return (
     // Build the custom tab bar by using the `tabBar` property to provide the UI component.

@@ -10,18 +10,34 @@ import {
   SectionHeader,
 } from '@/components/ui';
 import { getSmokingSettings, getWeeklyBreakdown } from '@/db/queries';
+import {
+  isPaywallBypassed,
+  recordPaywallShown,
+  shouldShowRecurringPaywall,
+} from '@/services/paywallService';
+import { getUserPreferences } from '@/services/preferencesService';
 import PurchaseService, {
   hasActivePremiumEntitlement,
 } from '@/services/purchases';
 import { URL_LINKS } from '@/utils/constants';
+import { formatMoneyFromCents } from '@/utils/currency';
+import {
+  getFreeTrialLabel,
+  getYearlySavingsPercent,
+  getYearlySmokingCostCents,
+} from '@/utils/paywallOffer';
+import {
+  parsePaywallPlacement,
+  type PaywallPlacement,
+} from '@/utils/paywallSchedule';
 import { isUserCancelledPurchaseError } from '@/utils/purchaseErrors';
-import Constants from 'expo-constants';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   Linking,
+  Platform,
   ScrollView,
   StyleSheet,
   View,
@@ -38,7 +54,8 @@ import {
 import type { PurchasesPackage } from 'react-native-purchases';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-const PAYWALL_BYPASS = Constants.expoConfig?.extra?.PAYWALL_BYPASS === 'true';
+const PAYWALL_BYPASS = isPaywallBypassed();
+const STORE_NAME = Platform.OS === 'ios' ? 'the App Store' : 'Google Play';
 const PREMIUM_FEATURES: {
   icon: AppSymbolName;
   title: string;
@@ -77,6 +94,10 @@ function packageLabel(subscriptionPackage: PurchasesPackage) {
   return subscriptionPackage.product.title || 'Premium';
 }
 
+function isPackageType(item: PurchasesPackage, type: string) {
+  return String(item.packageType).toLowerCase() === type;
+}
+
 function periodLabel(period: string | null) {
   if (!period) return '';
   const match = /^P(\d+)([DWMY])$/.exec(period);
@@ -93,7 +114,10 @@ function periodLabel(period: string | null) {
 }
 
 export default function SubscriptionPage() {
-  const { paywall } = useLocalSearchParams<{ paywall?: string }>();
+  const { paywall, placement: placementParam } = useLocalSearchParams<{
+    paywall?: string;
+    placement?: string;
+  }>();
   const theme = useTheme<AppTheme>();
   const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(false);
@@ -104,10 +128,22 @@ export default function SubscriptionPage() {
     useState<PurchasesPackage | null>(null);
   const [weeklyTotal, setWeeklyTotal] = useState(0);
   const [purchaseUnavailableReason, setPurchaseUnavailableReason] = useState('');
+  const [placement, setPlacement] = useState<PaywallPlacement>(
+    parsePaywallPlacement(placementParam),
+  );
+  const [onboardingCostLine, setOnboardingCostLine] = useState('');
 
   const dismissPaywall = useCallback(() => {
+    // Locked-feature paywalls return to the screen the user came from.
+    if (
+      (placement === 'feature' || placement === 'settings') &&
+      router.canGoBack()
+    ) {
+      router.back();
+      return;
+    }
     router.replace('/(tabs)/home');
-  }, []);
+  }, [placement]);
 
   const checkSubscription = useCallback(async () => {
     try {
@@ -166,9 +202,31 @@ export default function SubscriptionPage() {
           router.replace('/setup-smoking');
           return;
         }
+        let activePlacement = parsePaywallPlacement(placementParam);
         if (paywall !== 'true') {
-          router.replace('/(tabs)/home');
-          return;
+          if (!(await shouldShowRecurringPaywall())) {
+            router.replace('/(tabs)/home');
+            return;
+          }
+          activePlacement = 'recurring';
+        }
+        setPlacement(activePlacement);
+        void recordPaywallShown(activePlacement);
+        if (activePlacement === 'onboarding') {
+          const yearlyCents = getYearlySmokingCostCents(
+            settings.cigarettesPerDay,
+            settings.costPerCigaretteCents,
+          );
+          if (yearlyCents > 0) {
+            const { currencyCode } = await getUserPreferences();
+            setOnboardingCostLine(
+              `At ${settings.cigarettesPerDay} a day, you spend about ${formatMoneyFromCents(
+                yearlyCents,
+                currencyCode,
+                { compact: true },
+              )} a year on cigarettes. Premium gives you extra support to keep that money.`,
+            );
+          }
         }
         const weekly = await getWeeklyBreakdown();
         setWeeklyTotal(weekly.reduce((sum, value) => sum + value, 0));
@@ -178,7 +236,7 @@ export default function SubscriptionPage() {
       void checkSubscription();
       void loadOfferings();
     })();
-  }, [checkSubscription, loadOfferings, paywall]);
+  }, [checkSubscription, loadOfferings, paywall, placementParam]);
 
   const handleSubscribe = async () => {
     if (!subscriptionPackage) {
@@ -303,358 +361,451 @@ export default function SubscriptionPage() {
     subscriptionPackage?.product.subscriptionPeriod ?? null,
   );
   const intro = subscriptionPackage?.product.introPrice;
+  const trialLabel = getFreeTrialLabel(subscriptionPackage?.product);
+  const monthlyPackage = packages.find((item) => isPackageType(item, 'monthly'));
+  const priceTerms = subscriptionPackage
+    ? `${subscriptionPackage.product.priceString}${
+        selectedPeriod ? ` every ${selectedPeriod}` : ''
+      }`
+    : '';
+  const heroTitle =
+    placement === 'onboarding'
+      ? 'Your plan is ready. Want extra support?'
+      : placement === 'recurring'
+        ? 'Welcome back'
+        : 'More support when you need it most';
+  const heroCopy =
+    placement === 'onboarding' && onboardingCostLine
+      ? onboardingCostLine
+      : 'Go beyond tracking with unlimited Rescue, deeper patterns, and private progress reports.';
 
   return (
-    <ScrollView
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
-      contentContainerStyle={[
-        styles.content,
-        {
-          paddingBottom: Math.max(insets.bottom, 16) + 28,
-          paddingTop: insets.top + 8,
-        },
-      ]}
-    >
-      <ScreenHeader
-        action={
-          <IconButton
-            accessibilityLabel='Close Premium screen'
-            icon={appSymbolSource('close')}
-            mode='contained-tonal'
-            onPress={dismissPaywall}
-          />
-        }
-        subtitle='Deeper support, whenever you need it.'
-        title='Quit Smoking'
-      />
-
-      <PremiumCard
-        style={[
-          styles.hero,
+    <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={[
+          styles.content,
           {
-            backgroundColor: theme.colors.primaryContainer,
+            paddingBottom: 24,
+            paddingTop: insets.top + 8,
           },
         ]}
       >
-        <View
+        <ScreenHeader
+          action={
+            <IconButton
+              accessibilityLabel='Close Premium screen'
+              icon={appSymbolSource('close')}
+              mode='contained-tonal'
+              onPress={dismissPaywall}
+            />
+          }
+          subtitle='Deeper support, whenever you need it.'
+          title='Quit Smoking'
+        />
+
+        <PremiumCard
           style={[
-            styles.premiumBadge,
-            { backgroundColor: theme.appColors.premiumContainer },
+            styles.hero,
+            {
+              backgroundColor: theme.colors.primaryContainer,
+            },
           ]}
         >
-          <AppSymbol
-            name='crown-outline'
-            size={17}
-            color={theme.appColors.premium}
-          />
-          <Text
-            variant='labelMedium'
-            style={{ color: theme.appColors.premium, fontWeight: '700' }}
-          >
-            QUIT SMOKING PREMIUM
-          </Text>
-        </View>
-        <Text variant='headlineMedium' style={styles.heroTitle}>
-          More support when you need it most
-        </Text>
-        <Text
-          variant='bodyLarge'
-          style={[styles.heroCopy, { color: theme.colors.onPrimaryContainer }]}
-        >
-          Go beyond tracking with unlimited Rescue, deeper patterns, and private progress reports.
-        </Text>
-        {weeklyTotal > 0 && (
-          <Surface
-            elevation={0}
+          <View
             style={[
-              styles.preview,
-              { backgroundColor: theme.colors.surface },
+              styles.premiumBadge,
+              { backgroundColor: theme.appColors.premiumContainer },
             ]}
           >
-            <View
+            <AppSymbol
+              name='crown-outline'
+              size={17}
+              color={theme.appColors.premium}
+            />
+            <Text
+              variant='labelMedium'
+              style={{ color: theme.appColors.premium, fontWeight: '700' }}
+            >
+              QUIT SMOKING PREMIUM
+            </Text>
+          </View>
+          <Text variant='headlineMedium' style={styles.heroTitle}>
+            {heroTitle}
+          </Text>
+          <Text
+            variant='bodyLarge'
+            style={[styles.heroCopy, { color: theme.colors.onPrimaryContainer }]}
+          >
+            {heroCopy}
+          </Text>
+          {weeklyTotal > 0 && (
+            <Surface
+              elevation={0}
               style={[
-                styles.previewIcon,
-                { backgroundColor: theme.colors.secondaryContainer },
+                styles.preview,
+                { backgroundColor: theme.colors.surface },
               ]}
             >
-              <AppSymbol
-                name='chart-timeline-variant'
-                size={22}
-                color={theme.colors.secondary}
-              />
-            </View>
-            <Text style={[styles.previewCopy, { color: theme.colors.onSurfaceVariant }]}>
-              You recorded <Text style={styles.previewStrong}>{weeklyTotal}</Text>{' '}
-              {weeklyTotal === 1 ? 'moment' : 'moments'} this week. Premium helps turn them into deeper patterns.
-            </Text>
-          </Surface>
-        )}
-      </PremiumCard>
-
-      <SectionHeader
-        title='What Premium unlocks'
-        subtitle='Free tracking, planning, and weekly basics remain available.'
-      />
-      <PremiumCard>
-        {PREMIUM_FEATURES.map((feature, index) => (
-          <View key={feature.title}>
-            {index > 0 && <Divider />}
-            <View style={styles.featureRow}>
               <View
                 style={[
-                  styles.featureIcon,
-                  { backgroundColor: theme.appColors.premiumContainer },
+                  styles.previewIcon,
+                  { backgroundColor: theme.colors.secondaryContainer },
                 ]}
               >
                 <AppSymbol
-                  name={feature.icon}
+                  name='chart-timeline-variant'
                   size={22}
-                  color={theme.appColors.premium}
+                  color={theme.colors.secondary}
                 />
               </View>
-              <View style={styles.featureCopy}>
-                <Text variant='titleSmall' style={styles.featureTitle}>
-                  {feature.title}
-                </Text>
-                <Text
-                  variant='bodySmall'
-                  style={{
-                    color: theme.colors.onSurfaceVariant,
-                    lineHeight: 19,
-                  }}
-                >
-                  {feature.description}
-                </Text>
-              </View>
-            </View>
-          </View>
-        ))}
-      </PremiumCard>
+              <Text style={[styles.previewCopy, { color: theme.colors.onSurfaceVariant }]}>
+                You recorded <Text style={styles.previewStrong}>{weeklyTotal}</Text>{' '}
+                {weeklyTotal === 1 ? 'moment' : 'moments'} this week. Premium helps turn them into deeper patterns.
+              </Text>
+            </Surface>
+          )}
+        </PremiumCard>
 
-      <View style={styles.chooseSection}>
         <SectionHeader
-          title='Choose your Premium access'
-          subtitle='Store pricing and renewal terms are shown exactly as provided.'
+          title='What Premium unlocks'
+          subtitle='Free tracking, planning, and weekly basics remain available.'
         />
-        {offeringsLoading ? (
-          <Surface
-            elevation={0}
-            style={[
-              styles.offeringsLoading,
-              { backgroundColor: theme.colors.elevation.level1 },
-            ]}
-          >
-            <ActivityIndicator color={theme.colors.primary} />
-            <Text style={{ color: theme.colors.onSurfaceVariant }}>
-              Loading store options…
-            </Text>
-          </Surface>
-        ) : packages.length > 0 ? (
-          <View style={styles.packages}>
-            {packages.map((item) => {
-              const selected = subscriptionPackage?.identifier === item.identifier;
-              const period = periodLabel(item.product.subscriptionPeriod);
-              return (
-                <TouchableRipple
-                  accessibilityRole='radio'
-                  accessibilityState={{ checked: selected }}
-                  borderless
-                  // Theme in key: Android ripple hosts don't repaint colors
-                  // on theme change until pressed.
-                  key={`${item.identifier}-${theme.dark ? 'dark' : 'light'}`}
-                  onPress={() => setSubscriptionPackage(item)}
+        <PremiumCard>
+          {PREMIUM_FEATURES.map((feature, index) => (
+            <View key={feature.title}>
+              {index > 0 && <Divider />}
+              <View style={styles.featureRow}>
+                <View
                   style={[
-                    styles.packageCard,
-                    {
-                      backgroundColor: selected
-                        ? theme.colors.primaryContainer
-                        : theme.colors.elevation.level1,
-                      borderColor: selected
-                        ? theme.colors.primary
-                        : theme.colors.outlineVariant,
-                    },
+                    styles.featureIcon,
+                    { backgroundColor: theme.appColors.premiumContainer },
                   ]}
                 >
-                  <View style={styles.packageContent}>
-                    <View
-                      style={[
-                        styles.radioOuter,
-                        {
-                          borderColor: selected
-                            ? theme.colors.primary
-                            : theme.colors.outline,
-                        },
-                      ]}
-                    >
-                      {selected && (
-                        <View
-                          style={[
-                            styles.radioInner,
-                            { backgroundColor: theme.colors.primary },
-                          ]}
-                        />
-                      )}
-                    </View>
-                    <View style={styles.packageCopy}>
-                      <Text variant='titleMedium' style={styles.packageTitle}>
-                        {packageLabel(item)}
-                      </Text>
-                      {!!period && (
-                        <Text
-                          variant='bodySmall'
-                          style={{ color: theme.colors.onSurfaceVariant }}
-                        >
-                          Billed every {period}
+                  <AppSymbol
+                    name={feature.icon}
+                    size={22}
+                    color={theme.appColors.premium}
+                  />
+                </View>
+                <View style={styles.featureCopy}>
+                  <Text variant='titleSmall' style={styles.featureTitle}>
+                    {feature.title}
+                  </Text>
+                  <Text
+                    variant='bodySmall'
+                    style={{
+                      color: theme.colors.onSurfaceVariant,
+                      lineHeight: 19,
+                    }}
+                  >
+                    {feature.description}
+                  </Text>
+                </View>
+              </View>
+            </View>
+          ))}
+        </PremiumCard>
+
+        <View style={styles.chooseSection}>
+          <SectionHeader
+            title='Choose your Premium access'
+            subtitle='Store pricing and renewal terms are shown exactly as provided.'
+          />
+          {offeringsLoading ? (
+            <Surface
+              elevation={0}
+              style={[
+                styles.offeringsLoading,
+                { backgroundColor: theme.colors.elevation.level1 },
+              ]}
+            >
+              <ActivityIndicator color={theme.colors.primary} />
+              <Text style={{ color: theme.colors.onSurfaceVariant }}>
+                Loading store options…
+              </Text>
+            </Surface>
+          ) : packages.length > 0 ? (
+            <View style={styles.packages}>
+              {packages.map((item) => {
+                const selected = subscriptionPackage?.identifier === item.identifier;
+                const period = periodLabel(item.product.subscriptionPeriod);
+                const isYearly = isPackageType(item, 'annual');
+                const savings = isYearly
+                  ? getYearlySavingsPercent(
+                      item.product.price,
+                      monthlyPackage?.product.price,
+                    )
+                  : null;
+                const itemTrial = getFreeTrialLabel(item.product);
+                return (
+                  <TouchableRipple
+                    accessibilityRole='radio'
+                    accessibilityState={{ checked: selected }}
+                    borderless
+                    // Theme in key: Android ripple hosts don't repaint colors
+                    // on theme change until pressed.
+                    key={`${item.identifier}-${theme.dark ? 'dark' : 'light'}`}
+                    onPress={() => setSubscriptionPackage(item)}
+                    style={[
+                      styles.packageCard,
+                      {
+                        backgroundColor: selected
+                          ? theme.colors.primaryContainer
+                          : theme.colors.elevation.level1,
+                        borderColor: selected
+                          ? theme.colors.primary
+                          : theme.colors.outlineVariant,
+                      },
+                    ]}
+                  >
+                    <View style={styles.packageContent}>
+                      <View
+                        style={[
+                          styles.radioOuter,
+                          {
+                            borderColor: selected
+                              ? theme.colors.primary
+                              : theme.colors.outline,
+                          },
+                        ]}
+                      >
+                        {selected && (
+                          <View
+                            style={[
+                              styles.radioInner,
+                              { backgroundColor: theme.colors.primary },
+                            ]}
+                          />
+                        )}
+                      </View>
+                      <View style={styles.packageCopy}>
+                        <View style={styles.packageTitleRow}>
+                          <Text variant='titleMedium' style={styles.packageTitle}>
+                            {packageLabel(item)}
+                          </Text>
+                          {isYearly && packages.length > 1 && (
+                            <View
+                              style={[
+                                styles.bestValue,
+                                { backgroundColor: theme.appColors.premiumContainer },
+                              ]}
+                            >
+                              <Text
+                                variant='labelSmall'
+                                style={{ color: theme.appColors.premium, fontWeight: '800' }}
+                              >
+                                {savings ? `BEST VALUE · SAVE ${savings}%` : 'BEST VALUE'}
+                              </Text>
+                            </View>
+                          )}
+                        </View>
+                        {!!itemTrial && (
+                          <Text
+                            variant='bodySmall'
+                            style={{ color: theme.colors.primary, fontWeight: '700' }}
+                          >
+                            {itemTrial} free trial
+                          </Text>
+                        )}
+                        {!!period && (
+                          <Text
+                            variant='bodySmall'
+                            style={{ color: theme.colors.onSurfaceVariant }}
+                          >
+                            Billed every {period}
+                          </Text>
+                        )}
+                      </View>
+                      <View style={styles.packagePriceColumn}>
+                        <Text variant='titleLarge' style={styles.packagePrice}>
+                          {item.product.priceString}
                         </Text>
-                      )}
+                        {isYearly && !!item.product.pricePerMonthString && (
+                          <Text
+                            variant='bodySmall'
+                            style={{ color: theme.colors.onSurfaceVariant }}
+                          >
+                            {item.product.pricePerMonthString}/month
+                          </Text>
+                        )}
+                      </View>
                     </View>
-                    <Text variant='titleLarge' style={styles.packagePrice}>
-                      {item.product.priceString}
-                    </Text>
-                  </View>
-                </TouchableRipple>
-              );
-            })}
-          </View>
-        ) : (
+                  </TouchableRipple>
+                );
+              })}
+            </View>
+          ) : (
+            <Surface
+              elevation={0}
+              style={[
+                styles.offeringsUnavailable,
+                {
+                  backgroundColor: theme.colors.elevation.level1,
+                  borderColor: theme.colors.outlineVariant,
+                },
+              ]}
+            >
+              <AppSymbol
+                name='store-alert-outline'
+                size={24}
+                color={theme.colors.onSurfaceVariant}
+              />
+              <View style={styles.unavailableCopy}>
+                <Text variant='titleSmall'>Store options are unavailable</Text>
+                <Text
+                  variant='bodySmall'
+                  style={{ color: theme.colors.onSurfaceVariant }}
+                >
+                  {purchaseUnavailableReason ||
+                    'You can continue using the free app and try again later.'}
+                </Text>
+              </View>
+              <Button compact onPress={loadOfferings}>
+                Retry
+              </Button>
+            </Surface>
+          )}
+        </View>
+
+        {subscriptionPackage && (
           <Surface
             elevation={0}
             style={[
-              styles.offeringsUnavailable,
+              styles.priceSummary,
               {
                 backgroundColor: theme.colors.elevation.level1,
                 borderColor: theme.colors.outlineVariant,
               },
             ]}
           >
-            <AppSymbol
-              name='store-alert-outline'
-              size={24}
-              color={theme.colors.onSurfaceVariant}
-            />
-            <View style={styles.unavailableCopy}>
-              <Text variant='titleSmall'>Store options are unavailable</Text>
+            <Text
+              variant='labelLarge'
+              style={{ color: theme.colors.onSurfaceVariant }}
+            >
+              {packageLabel(subscriptionPackage)} Premium
+            </Text>
+            <Text variant='displaySmall' style={styles.price}>
+              {subscriptionPackage.product.priceString}
+            </Text>
+            {!!selectedPeriod && (
+              <Text style={{ color: theme.colors.onSurfaceVariant }}>
+                Renews every {selectedPeriod} unless cancelled.
+              </Text>
+            )}
+            {intro && (
               <Text
                 variant='bodySmall'
-                style={{ color: theme.colors.onSurfaceVariant }}
+                style={[styles.intro, { color: theme.appColors.premium }]}
               >
-                {purchaseUnavailableReason ||
-                  'You can continue using the free app and try again later.'}
+                Store introductory offer: {intro.priceString} for {intro.cycles}{' '}
+                {intro.cycles === 1 ? 'period' : 'periods'}, if eligible.
               </Text>
-            </View>
-            <Button compact onPress={loadOfferings}>
-              Retry
-            </Button>
+            )}
+            <Text
+              variant='bodySmall'
+              style={[styles.storeCopy, { color: theme.colors.onSurfaceVariant }]}
+            >
+              Eligibility, exact renewal terms, and confirmation are shown by your app store before purchase.
+            </Text>
           </Surface>
         )}
-      </View>
 
-      {subscriptionPackage && (
-        <Surface
-          elevation={0}
-          style={[
-            styles.priceSummary,
-            {
-              backgroundColor: theme.colors.elevation.level1,
-              borderColor: theme.colors.outlineVariant,
-            },
-          ]}
-        >
-          <Text
-            variant='labelLarge'
-            style={{ color: theme.colors.onSurfaceVariant }}
-          >
-            {packageLabel(subscriptionPackage)} Premium
-          </Text>
-          <Text variant='displaySmall' style={styles.price}>
-            {subscriptionPackage.product.priceString}
-          </Text>
-          {!!selectedPeriod && (
-            <Text style={{ color: theme.colors.onSurfaceVariant }}>
-              Renews every {selectedPeriod} unless cancelled.
-            </Text>
-          )}
-          {intro && (
-            <Text
-              variant='bodySmall'
-              style={[styles.intro, { color: theme.appColors.premium }]}
+        <PremiumCard style={styles.privacyCard}>
+          <View style={styles.privacyRow}>
+            <View
+              style={[
+                styles.privacyIcon,
+                { backgroundColor: theme.colors.primaryContainer },
+              ]}
             >
-              Store introductory offer: {intro.priceString} for {intro.cycles}{' '}
-              {intro.cycles === 1 ? 'period' : 'periods'}, if eligible.
-            </Text>
-          )}
+              <AppSymbol
+                name='shield-lock-outline'
+                size={23}
+                color={theme.colors.primary}
+              />
+            </View>
+            <View style={styles.privacyCopy}>
+              <Text variant='titleSmall' style={styles.featureTitle}>
+                Private by design
+              </Text>
+              <Text
+                variant='bodySmall'
+                style={{ color: theme.colors.onSurfaceVariant, lineHeight: 19 }}
+              >
+                Your history, Rescue sessions, plans, and reports stay on this
+                device unless you choose to export them. Google Play and
+                RevenueCat process purchase history when you subscribe.
+              </Text>
+            </View>
+          </View>
+        </PremiumCard>
+
+        <Button
+          disabled={loading}
+          mode='text'
+          onPress={handleRestore}
+          style={styles.restore}
+        >
+          Restore purchases
+        </Button>
+
+        <View style={styles.legalLinks}>
+          <Button compact mode='text' onPress={() => openUrl(URL_LINKS.terms)}>
+            Terms
+          </Button>
+          <Text style={{ color: theme.colors.onSurfaceVariant }}>·</Text>
+          <Button compact mode='text' onPress={() => openUrl(URL_LINKS.privacy)}>
+            Privacy
+          </Button>
+        </View>
+        <Text
+          variant='bodySmall'
+          style={[styles.legal, { color: theme.colors.onSurfaceVariant }]}
+        >
+          Your subscription is managed by your app store. Free tracking and planning remain available without a purchase.
+        </Text>
+      </ScrollView>
+      <Surface
+        elevation={2}
+        style={[
+          styles.ctaBar,
+          {
+            backgroundColor: theme.colors.surface,
+            borderColor: theme.colors.outlineVariant,
+            paddingBottom: Math.max(insets.bottom, 12) + 4,
+          },
+        ]}
+      >
+        {!!priceTerms && (
           <Text
             variant='bodySmall'
-            style={[styles.storeCopy, { color: theme.colors.onSurfaceVariant }]}
+            style={[styles.ctaTerms, { color: theme.colors.onSurfaceVariant }]}
           >
-            Eligibility, exact renewal terms, and confirmation are shown by your app store before purchase.
+            {trialLabel
+              ? `${trialLabel} free trial, then ${priceTerms}. Cancel anytime in ${STORE_NAME}.`
+              : `${priceTerms}. Cancel anytime in ${STORE_NAME}.`}
           </Text>
-        </Surface>
-      )}
-
-      <PremiumCard style={styles.privacyCard}>
-        <View style={styles.privacyRow}>
-          <View
-            style={[
-              styles.privacyIcon,
-              { backgroundColor: theme.colors.primaryContainer },
-            ]}
-          >
-            <AppSymbol
-              name='shield-lock-outline'
-              size={23}
-              color={theme.colors.primary}
-            />
-          </View>
-          <View style={styles.privacyCopy}>
-            <Text variant='titleSmall' style={styles.featureTitle}>
-              Private by design
-            </Text>
-            <Text
-              variant='bodySmall'
-              style={{ color: theme.colors.onSurfaceVariant, lineHeight: 19 }}
-            >
-              Your history, Rescue sessions, plans, and reports stay on this
-              device unless you choose to export them. Google Play and
-              RevenueCat process purchase history when you subscribe.
-            </Text>
-          </View>
-        </View>
-      </PremiumCard>
-
-      <Button
-        contentStyle={styles.primaryContent}
-        disabled={loading || !subscriptionPackage}
-        loading={loading}
-        mode='contained'
-        onPress={handleSubscribe}
-        style={styles.primary}
-      >
-        {loading ? 'Processing…' : 'Continue with Premium'}
-      </Button>
-      <Button disabled={loading} mode='text' onPress={dismissPaywall}>
-        Not now — continue with free
-      </Button>
-      <Button disabled={loading} mode='text' onPress={handleRestore}>
-        Restore purchases
-      </Button>
-
-      <View style={styles.legalLinks}>
-        <Button compact mode='text' onPress={() => openUrl(URL_LINKS.terms)}>
-          Terms
+        )}
+        <Button
+          contentStyle={styles.primaryContent}
+          disabled={loading || !subscriptionPackage}
+          loading={loading}
+          mode='contained'
+          onPress={handleSubscribe}
+          style={styles.primary}
+        >
+          {loading
+            ? 'Processing…'
+            : trialLabel
+              ? `Start ${trialLabel} free trial`
+              : 'Continue with Premium'}
         </Button>
-        <Text style={{ color: theme.colors.onSurfaceVariant }}>·</Text>
-        <Button compact mode='text' onPress={() => openUrl(URL_LINKS.privacy)}>
-          Privacy
+        <Button disabled={loading} mode='text' onPress={dismissPaywall}>
+          Not now — continue with free
         </Button>
-      </View>
-      <Text
-        variant='bodySmall'
-        style={[styles.legal, { color: theme.colors.onSurfaceVariant }]}
-      >
-        Your subscription is managed by your app store. Free tracking and planning remain available without a purchase.
-      </Text>
-    </ScrollView>
+      </Surface>
+    </View>
   );
 }
 
@@ -741,6 +892,18 @@ const styles = StyleSheet.create({
   radioInner: { borderRadius: 5, height: 10, width: 10 },
   packageCopy: { flex: 1, minWidth: 0 },
   packageTitle: { fontWeight: '700' },
+  packageTitleRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  bestValue: {
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  packagePriceColumn: { alignItems: 'flex-end' },
   packagePrice: {
     fontVariant: ['tabular-nums'],
     fontWeight: '800',
@@ -791,7 +954,17 @@ const styles = StyleSheet.create({
     width: 44,
   },
   privacyCopy: { flex: 1, minWidth: 0 },
-  primary: { borderRadius: 999, marginTop: 20 },
+  primary: { borderRadius: 999 },
+  restore: { marginTop: 16 },
+  ctaBar: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: 4,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+  },
+  ctaTerms: { lineHeight: 18, marginBottom: 6, textAlign: 'center' },
   primaryContent: { minHeight: 54 },
   legalLinks: {
     alignItems: 'center',

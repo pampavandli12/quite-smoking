@@ -26,5 +26,24 @@ Keep entitlement `QuitSmoke Pro` and `PAYWALL_BYPASS=false`.
       behave as expected.
 - [ ] Production logs contain no serialized customer information.
 
+## Paywall placements
+
+- [ ] Fresh install: finishing setup opens the onboarding paywall with the
+      yearly cigarette cost line. "Not now" goes to Home.
+- [ ] Editing the baseline later from Settings returns to Home without a
+      paywall.
+- [ ] A second cold start on the same day shows no paywall. On the next day,
+      the first cold start shows the recurring paywall once.
+- [ ] On a new day, returning to Home after 30+ minutes in the background shows
+      the paywall. Returning while on Rescue never does.
+- [ ] Free gates: Month/Year stats, the 4th Rescue session in total (no weekly
+      reset), Pattern insights and PDF export all open the paywall. Closing it
+      returns to that screen.
+- [ ] A base plan with a free trial shows "Start N-day free trial" and the
+      "then {price}" terms. Without a trial it shows "Continue with Premium".
+- [ ] With an active entitlement, no automatic paywall ever appears and all
+      gates are unlocked.
+- [ ] `PAYWALL_BYPASS=true` never shows any paywall.
+
 Never store RevenueCat dashboard secrets or service-account JSON in this
 repository.

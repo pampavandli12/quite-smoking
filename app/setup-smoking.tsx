@@ -6,7 +6,7 @@ import {
   StatusPill,
 } from '@/components/ui';
 import { AppSymbol } from '@/components/AppSymbol';
-import { setSmokingSettings } from '@/db/queries';
+import { getSmokingSettings, setSmokingSettings } from '@/db/queries';
 import {
   getUserPreferences,
   saveCurrencyPreference,
@@ -17,6 +17,7 @@ import {
   type CurrencyCode,
 } from '@/utils/currency';
 import { emitDataChange } from '@/services/dataEvents';
+import { hasSeenOnboardingPaywall } from '@/services/paywallService';
 import { router } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -70,13 +71,20 @@ export default function SmokingSetupScreen() {
         setMessage('We could not save your currency. Please try again.');
         return;
       }
+      const isFirstSetup = !(await getSmokingSettings());
       const result = await setSmokingSettings(
         parsed.cigarettesPerDay,
         parsed.costPerCigarette,
       );
       if (result?.success) {
         emitDataChange('preferences');
-        router.replace('/');
+        // First setup ends on the onboarding paywall; later baseline edits
+        // from Settings go straight back to the app.
+        if (isFirstSetup && !(await hasSeenOnboardingPaywall())) {
+          router.replace('/?paywall=true&placement=onboarding');
+        } else {
+          router.replace('/(tabs)/home');
+        }
       } else {
         setMessage('We could not save this yet. Your entries are still here—try again.');
       }

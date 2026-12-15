@@ -146,29 +146,10 @@ async function prepareDatabase() {
       });
     }
 
-    const metadataTable = await dbGetFirstAsync<{ name: string }>(
-      `SELECT name FROM sqlite_master
-       WHERE type = 'table' AND name = 'app_metadata'`,
-    );
-
     // Development hot reloads and interrupted historical builds may leave a
     // version marker ahead of the additive schema. Reconcile safely without
     // modifying existing smoking data.
     await ensureProductSchema();
-    if (currentVersion >= 2 && !metadataTable) {
-      const existing = await dbGetFirstAsync<{ count: number }>(`
-        SELECT
-          (SELECT COUNT(*) FROM smoking_log) +
-          (SELECT COUNT(*) FROM user_smoking_settings) AS count
-      `);
-      if ((existing?.count ?? 0) > 0) {
-        await dbRunAsync(
-          `INSERT OR IGNORE INTO app_metadata (key, value, updated_at)
-           VALUES ('legacy_access', 'true', ?)`,
-          [Date.now()],
-        );
-      }
-    }
 
     try {
       await dbExecAsync(CREATE_INDEXES_SQL);

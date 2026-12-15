@@ -1,6 +1,7 @@
 import {
   completeCravingSession,
-  countThisWeekRescueSessions,
+  countAllRescueSessions,
+  FREE_RESCUE_SESSION_LIMIT,
   getIncompleteCravingSession,
   getRecommendedStrategy,
   startCravingSession,
@@ -127,10 +128,10 @@ export default function RescuePage() {
       setErrorMessage('');
       const [access, used] = await Promise.all([
         resolveFeatureAccess(),
-        countThisWeekRescueSessions(),
+        countAllRescueSessions(),
       ]);
-      if (!access.canUseUnlimitedRescue && used >= 3) {
-        router.push('/?paywall=true');
+      if (!access.canUseUnlimitedRescue && used >= FREE_RESCUE_SESSION_LIMIT) {
+        router.push('/?paywall=true&placement=feature');
         return;
       }
       const seconds = Number(duration);
