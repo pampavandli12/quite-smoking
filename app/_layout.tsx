@@ -15,6 +15,7 @@ import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useState } from "react";
 import { StyleSheet, useColorScheme, View } from "react-native";
 import { Button, PaperProvider, Text } from "react-native-paper";
+import { KeyboardProvider } from "react-native-keyboard-controller";
 import { AppSymbol, appSymbolSource } from "../components/AppSymbol";
 import { initializeDatabase } from "../db/client";
 import PurchaseService from "../services/purchases";
@@ -185,22 +186,24 @@ export default function RootLayout() {
   };
 
   return (
-    <PaperProvider theme={theme}>
-      <ThemeProvider value={navigationTheme}>
-        <StatusBar style="auto" />
-        <Stack screenOptions={{ headerShown: false }}>
-          <Stack.Screen name="index" />
-          <Stack.Screen name="(tabs)" />
-          <Stack.Screen name="history" />
-          <Stack.Protected guard={__DEV__}>
-            <Stack.Screen
-              name="widget-preview"
-              options={{ headerShown: true, title: 'Widget Preview' }}
-            />
-          </Stack.Protected>
-        </Stack>
-      </ThemeProvider>
-    </PaperProvider>
+    <KeyboardProvider>
+      <PaperProvider theme={theme}>
+        <ThemeProvider value={navigationTheme}>
+          <StatusBar style="auto" />
+          <Stack screenOptions={{ headerShown: false }}>
+            <Stack.Screen name="index" />
+            <Stack.Screen name="(tabs)" />
+            <Stack.Screen name="history" />
+            <Stack.Protected guard={__DEV__}>
+              <Stack.Screen
+                name="widget-preview"
+                options={{ headerShown: true, title: 'Widget Preview' }}
+              />
+            </Stack.Protected>
+          </Stack>
+        </ThemeProvider>
+      </PaperProvider>
+    </KeyboardProvider>
   );
 }
 

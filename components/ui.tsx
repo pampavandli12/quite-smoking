@@ -5,7 +5,6 @@ import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import {
   Pressable,
-  ScrollView,
   StyleSheet,
   View,
   type PressableProps,
@@ -26,6 +25,7 @@ import {
   Text,
   useTheme,
 } from 'react-native-paper';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export function ScreenContainer({
@@ -39,7 +39,9 @@ export function ScreenContainer({
   const insets = useSafeAreaInsets();
   const { reduceMotion } = useAppMotion();
   return (
-    <ScrollView
+    <KeyboardAwareScrollView
+      bottomOffset={designTokens.spacing.xl}
+      keyboardShouldPersistTaps='handled'
       style={{ backgroundColor: theme.colors.background }}
       contentContainerStyle={[
         styles.screen,
@@ -56,7 +58,7 @@ export function ScreenContainer({
       >
         {children}
       </Animated.View>
-    </ScrollView>
+    </KeyboardAwareScrollView>
   );
 }
 
