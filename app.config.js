@@ -81,6 +81,44 @@ export default ({ config }) => ({
         },
       ],
       './plugins/withAndroidReleaseHardening',
+      [
+        'react-native-android-widget',
+        {
+          widgets: [
+            {
+              name: 'SmallStreakWidget',
+              label: 'Quit Smoking: Streak',
+              description: 'A glance at today’s progress and your smoke-free streak.',
+              minWidth: '140dp',
+              minHeight: '140dp',
+              resizeMode: 'none',
+              updatePeriodMillis: 1800000,
+            },
+            {
+              name: 'MediumStreakWidget',
+              label: 'Quit Smoking: Daily Rhythm',
+              description:
+                'Today’s progress and streak, with a quick way to log a cigarette.',
+              minWidth: '250dp',
+              minHeight: '200dp',
+              maxResizeHeight: '310dp',
+              resizeMode: 'vertical',
+              updatePeriodMillis: 1800000,
+            },
+            {
+              name: 'LargeStreakWidget',
+              label: 'Quit Smoking: Full Rhythm',
+              description:
+                'The full Today card: progress, streak, savings, craving support and logging.',
+              minWidth: '250dp',
+              minHeight: '380dp',
+              maxResizeHeight: '460dp',
+              resizeMode: 'vertical',
+              updatePeriodMillis: 1800000,
+            },
+          ],
+        },
+      ],
     ],
 
     experiments: {

@@ -10,7 +10,7 @@ import {
   listHistory,
   type HistoryItem,
 } from '@/services/historyService';
-import { useFocusEffect } from '@react-navigation/native';
+import { useLiveRefresh } from '@/hooks/useLiveRefresh';
 import { router } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Alert, FlatList, StyleSheet, View } from 'react-native';
@@ -27,6 +27,8 @@ type HistoryRow =
   | { type: 'header'; key: string; title: string }
   | { type: 'item'; key: string; item: HistoryItem };
 
+const PAGE_SIZE = 50;
+
 export default function HistoryPage() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -38,9 +40,15 @@ export default function HistoryPage() {
   const offsetRef = useRef(0);
   const loadingRef = useRef(false);
   const hasMoreRef = useRef(true);
+  const reloadQueuedRef = useRef(false);
 
   const load = useCallback(async (reset = true) => {
-    if (loadingRef.current || (!reset && !hasMoreRef.current)) return;
+    if (loadingRef.current) {
+      // Data changed while a page was loading: reload once it finishes.
+      if (reset) reloadQueuedRef.current = true;
+      return;
+    }
+    if (!reset && !hasMoreRef.current) return;
     loadingRef.current = true;
     if (reset) {
       setInitialLoading(true);
@@ -48,11 +56,20 @@ export default function HistoryPage() {
       setLoadingMore(true);
     }
     try {
-      const nextOffset = reset ? 0 : offsetRef.current;
-      const page = await listHistory(50, nextOffset);
+      let page: HistoryItem[];
+      let nextOffset: number;
+      let limit: number;
+      do {
+        if (reloadQueuedRef.current) reset = true;
+        reloadQueuedRef.current = false;
+        nextOffset = reset ? 0 : offsetRef.current;
+        // Reload every page already shown, so a refresh does not shorten the list.
+        limit = reset ? Math.max(PAGE_SIZE, offsetRef.current) : PAGE_SIZE;
+        page = await listHistory(limit, nextOffset);
+      } while (reloadQueuedRef.current);
       setItems((current) => (reset ? page : [...current, ...page]));
       offsetRef.current = nextOffset + page.length;
-      hasMoreRef.current = page.length === 50;
+      hasMoreRef.current = page.length === limit;
       setErrorMessage('');
     } catch (error) {
       console.error('Error loading smoking history:', error);
@@ -64,7 +81,8 @@ export default function HistoryPage() {
     }
   }, []);
 
-  useFocusEffect(useCallback(() => { load(true); }, [load]));
+  const refresh = useCallback(() => load(true), [load]);
+  useLiveRefresh(refresh);
 
   const triggers = useMemo(
     () => Array.from(new Set(items.flatMap((item) => item.triggers))).slice(0, 8),

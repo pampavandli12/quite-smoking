@@ -1,14 +1,5 @@
-import {
-  deleteSmokingLog,
-  getNonSmokingStreak,
-  getSmokingSettings,
-  getTodayLogs,
-  getTodayStats,
-  getWeeklyBreakdown,
-  getYesterdayStats,
-  logSmokingEvent,
-  type SmokingLogTimestampRow,
-} from '@/db';
+import { deleteSmokingLog, logSmokingEvent } from '@/db';
+import { emitDataChange } from '@/services/dataEvents';
 import TriggerBottomSheet from '@/components/TriggerBottomSheet';
 import { AppSymbol, appSymbolSource } from '@/components/AppSymbol';
 import {
@@ -20,17 +11,16 @@ import {
   ScreenHeader,
   SectionHeader,
 } from '@/components/ui';
-import { getActiveQuitPlan } from '@/services/quitPlanService';
-import { getUserPreferences } from '@/services/preferencesService';
+import { getHomeSnapshot, type HomeSnapshot } from '@/services/homeSnapshotService';
 import {
   detectCurrencyFromDevice,
   formatMoney,
   type CurrencyCode,
 } from '@/utils/currency';
-import { useFocusEffect } from '@react-navigation/native';
+import { useLiveRefresh } from '@/hooks/useLiveRefresh';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -41,16 +31,6 @@ import {
   useTheme,
 } from 'react-native-paper';
 
-type HomeSnapshot = {
-  today: number;
-  yesterday: number;
-  logs: SmokingLogTimestampRow[];
-  weekly: number[];
-  streak: number;
-  dailyTarget: number;
-  moneySaved: number;
-};
-
 const initialSnapshot: HomeSnapshot = {
   today: 0,
   yesterday: 0,
@@ -59,7 +39,10 @@ const initialSnapshot: HomeSnapshot = {
   streak: 0,
   dailyTarget: 0,
   moneySaved: 0,
+  currencyCode: detectCurrencyFromDevice(),
 };
+
+const LOAD_ERROR_MESSAGE = 'Your latest numbers could not be loaded.';
 
 function timeLabel(timestamp: number | string) {
   return new Date(timestamp).toLocaleTimeString([], {
@@ -76,49 +59,31 @@ export default function HomePage() {
   const [logging, setLogging] = useState(false);
   const [triggerVisible, setTriggerVisible] = useState(false);
   const [undoLogId, setUndoLogId] = useState<number>();
+  const [errorMessage, setErrorMessage] = useState('');
+  const loadRequestId = useRef(0);
   const [currencyCode, setCurrencyCode] = useState<CurrencyCode>(
     detectCurrencyFromDevice(),
   );
 
   const load = useCallback(async () => {
+    const requestId = ++loadRequestId.current;
     try {
       setLoading(true);
-      const [today, yesterday, logs, weekly, streak, settings, plan, preferences] =
-        await Promise.all([
-          getTodayStats(),
-          getYesterdayStats(),
-          getTodayLogs(),
-          getWeeklyBreakdown(),
-          getNonSmokingStreak(),
-          getSmokingSettings(),
-          getActiveQuitPlan(),
-          getUserPreferences(),
-        ]);
-      const dailyTarget =
-        plan?.currentDailyTarget ?? settings?.cigarettesPerDay ?? 0;
-      const avoided = Math.max(0, dailyTarget - today);
-      setCurrencyCode(preferences.currencyCode);
-      setSnapshot({
-        today,
-        yesterday,
-        logs,
-        weekly,
-        streak,
-        dailyTarget,
-        moneySaved: avoided * ((settings?.costPerCigaretteCents ?? 0) / 100),
-      });
+      const snapshot = await getHomeSnapshot();
+      if (requestId !== loadRequestId.current) return;
+      setCurrencyCode(snapshot.currencyCode);
+      setSnapshot(snapshot);
     } catch (error) {
       console.error('Error loading Home:', error);
+      if (requestId === loadRequestId.current) {
+        setErrorMessage(LOAD_ERROR_MESSAGE);
+      }
     } finally {
-      setLoading(false);
+      if (requestId === loadRequestId.current) setLoading(false);
     }
   }, []);
 
-  useFocusEffect(
-    useCallback(() => {
-      void load();
-    }, [load]),
-  );
+  useLiveRefresh(load);
 
   const weeklyTotal = useMemo(
     () => snapshot.weekly.reduce((sum, value) => sum + value, 0),
@@ -142,16 +107,21 @@ export default function HomePage() {
       try {
         setLogging(true);
         const result = await logSmokingEvent(trigger ? [trigger] : []);
+        setTriggerVisible(false);
         if (result.success) {
+          setErrorMessage('');
           setUndoLogId(result.logId);
-          setTriggerVisible(false);
-          await load();
+          // Refreshes this screen (useLiveRefresh) and the widgets.
+          emitDataChange('history');
+        } else {
+          setUndoLogId(undefined);
+          setErrorMessage('That was not recorded. Please try again.');
         }
       } finally {
         setLogging(false);
       }
     },
-    [load],
+    [],
   );
 
   return (
@@ -341,14 +311,35 @@ export default function HomePage() {
           label: 'Undo',
           onPress: async () => {
             if (undoLogId) {
-              await deleteSmokingLog(undoLogId);
+              const result = await deleteSmokingLog(undoLogId);
               setUndoLogId(undefined);
-              await load();
+              if (result.success) {
+                emitDataChange('history');
+              } else {
+                setErrorMessage('That entry could not be removed. You can delete it in History.');
+              }
             }
           },
         }}
       >
         Recorded without judgment. Your plan continues.
+      </Snackbar>
+      <Snackbar
+        visible={errorMessage !== ''}
+        duration={7000}
+        onDismiss={() => setErrorMessage('')}
+        style={styles.snackbar}
+        wrapperStyle={[
+          styles.snackbarWrapper,
+          { bottom: Math.max(insets.bottom, 12) + 74 },
+        ]}
+        action={
+          errorMessage === LOAD_ERROR_MESSAGE
+            ? { label: 'Refresh', onPress: () => void load() }
+            : undefined
+        }
+      >
+        {errorMessage}
       </Snackbar>
     </>
   );

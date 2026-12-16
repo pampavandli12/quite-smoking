@@ -12,6 +12,7 @@ import StatsTimelineChart, {
 } from '@/components/StatsTimelineChart';
 import { AppSymbol } from '@/components/AppSymbol';
 import { useFocusEffect } from '@react-navigation/native';
+import { useLiveRefresh } from '@/hooks/useLiveRefresh';
 import { useCallback, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { Button, Card, Surface, Text, useTheme } from 'react-native-paper';
@@ -208,22 +209,22 @@ export default function StatsPage() {
     }
   }, [selectedPeriod]);
 
-  // Load on initial focus and reload whenever the tab regains focus.
+  useLiveRefresh(loadStats);
+
+  // Drop results that arrive after the tab loses focus.
   useFocusEffect(
     useCallback(() => {
-      loadStats();
-
       return () => {
         statsRequestId.current += 1;
       };
-    }, [loadStats]),
+    }, []),
   );
 
   const handlePeriodChange = useCallback(async (period: StatsPeriod) => {
     if (period !== 'week') {
       const access = await resolveFeatureAccess();
       if (!access.canViewFullExistingStats) {
-        router.push('/?paywall=true');
+        router.push('/?paywall=true&placement=feature');
         return;
       }
     }

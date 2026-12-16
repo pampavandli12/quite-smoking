@@ -6,7 +6,7 @@ import {
   StatusPill,
 } from '@/components/ui';
 import { AppSymbol } from '@/components/AppSymbol';
-import { setSmokingSettings } from '@/db/queries';
+import { getSmokingSettings, setSmokingSettings } from '@/db/queries';
 import {
   getUserPreferences,
   saveCurrencyPreference,
@@ -16,9 +16,11 @@ import {
   getCurrencySymbolName,
   type CurrencyCode,
 } from '@/utils/currency';
+import { emitDataChange } from '@/services/dataEvents';
+import { hasSeenOnboardingPaywall } from '@/services/paywallService';
 import { router } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { Button, Text, TextInput, useTheme } from 'react-native-paper';
 import {
   areSmokingSettingsValid,
@@ -69,12 +71,20 @@ export default function SmokingSetupScreen() {
         setMessage('We could not save your currency. Please try again.');
         return;
       }
+      const isFirstSetup = !(await getSmokingSettings());
       const result = await setSmokingSettings(
         parsed.cigarettesPerDay,
         parsed.costPerCigarette,
       );
       if (result?.success) {
-        router.replace('/');
+        emitDataChange('preferences');
+        // First setup ends on the onboarding paywall; later baseline edits
+        // from Settings go straight back to the app.
+        if (isFirstSetup && !(await hasSeenOnboardingPaywall())) {
+          router.replace('/?paywall=true&placement=onboarding');
+        } else {
+          router.replace('/(tabs)/home');
+        }
       } else {
         setMessage('We could not save this yet. Your entries are still here—try again.');
       }
@@ -87,175 +97,169 @@ export default function SmokingSetupScreen() {
   };
 
   return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      style={styles.flex}
-    >
-      <ScreenContainer style={styles.content}>
-        <View style={styles.brand}>
+    <ScreenContainer style={styles.content}>
+      <View style={styles.brand}>
+        <View
+          style={[styles.brandIcon, { backgroundColor: theme.colors.primaryContainer }]}
+        >
+          <AppSymbol name='leaf' size={30} color={theme.colors.primary} />
+        </View>
+        <StatusPill label={`Step ${step} of 2`} tone='premium' />
+      </View>
+
+      <Text variant='headlineLarge' style={styles.title}>
+        {step === 1 ? 'Start with your usual day' : 'Make progress feel personal'}
+      </Text>
+      <Text
+        variant='bodyLarge'
+        style={[styles.subtitle, { color: theme.colors.onSurfaceVariant }]}
+      >
+        {step === 1
+          ? 'A simple baseline helps show meaningful progress without judgment.'
+          : 'Your cost helps estimate savings. You can change it anytime.'}
+      </Text>
+
+      <View style={styles.steps}>
+        {[1, 2].map((value) => (
           <View
-            style={[styles.brandIcon, { backgroundColor: theme.colors.primaryContainer }]}
-          >
-            <AppSymbol name='leaf' size={30} color={theme.colors.primary} />
-          </View>
-          <StatusPill label={`Step ${step} of 2`} tone='premium' />
-        </View>
+            key={value}
+            style={[
+              styles.stepLine,
+              {
+                backgroundColor:
+                  value <= step ? theme.colors.primary : theme.colors.surfaceVariant,
+              },
+            ]}
+          />
+        ))}
+      </View>
 
-        <Text variant='headlineLarge' style={styles.title}>
-          {step === 1 ? 'Start with your usual day' : 'Make progress feel personal'}
-        </Text>
-        <Text
-          variant='bodyLarge'
-          style={[styles.subtitle, { color: theme.colors.onSurfaceVariant }]}
-        >
-          {step === 1
-            ? 'A simple baseline helps show meaningful progress without judgment.'
-            : 'Your cost helps estimate savings. You can change it anytime.'}
-        </Text>
-
-        <View style={styles.steps}>
-          {[1, 2].map((value) => (
-            <View
-              key={value}
-              style={[
-                styles.stepLine,
-                {
-                  backgroundColor:
-                    value <= step ? theme.colors.primary : theme.colors.surfaceVariant,
-                },
-              ]}
-            />
-          ))}
-        </View>
-
-        <PremiumCard style={styles.card}>
-          {step === 1 ? (
-            <>
-              <AppSymbol name='calendar-today' size={28} color={theme.colors.primary} />
-              <Text variant='titleLarge' style={styles.cardTitle}>
-                Cigarettes per day
-              </Text>
-              <Text style={{ color: theme.colors.onSurfaceVariant }}>
-                Think of a typical day, not your best or hardest one.
-              </Text>
-              <View style={styles.counter}>
-                <AnimatedPressable
-                  accessibilityLabel='Decrease daily cigarettes'
-                  disabled={!dailyCountValid}
-                  onPress={() =>
-                    setCigarettesPerDay((value) =>
-                      Math.max(0, Number(value || 0) - 1).toString().replace(/^0$/, ''),
-                    )
-                  }
-                  style={[styles.counterButton, { borderColor: theme.colors.outlineVariant }]}
-                >
-                  <AppSymbol name='minus' size={24} color={theme.colors.onSurface} />
-                </AnimatedPressable>
-                <TextInput
-                  accessibilityLabel='Cigarettes per day'
-                  keyboardType='number-pad'
-                  mode='flat'
-                  onChangeText={(value) =>
-                    setCigarettesPerDay(value.replace(/[^0-9]/g, ''))
-                  }
-                  style={[styles.numberInput, { backgroundColor: theme.colors.surfaceVariant }]}
-                  value={cigarettesPerDay}
-                />
-                <AnimatedPressable
-                  accessibilityLabel='Increase daily cigarettes'
-                  onPress={() =>
-                    setCigarettesPerDay((value) => String(Number(value || 0) + 1))
-                  }
-                  style={[styles.counterButton, { borderColor: theme.colors.outlineVariant }]}
-                >
-                  <AppSymbol name='plus' size={24} color={theme.colors.onSurface} />
-                </AnimatedPressable>
-              </View>
-            </>
-          ) : (
-            <>
-              <AppSymbol name='wallet-outline' size={28} color={theme.colors.primary} />
-              <Text variant='titleLarge' style={styles.cardTitle}>
-                Cost and currency
-              </Text>
-              <Text style={{ color: theme.colors.onSurfaceVariant }}>
-                Pick your currency, then enter what you usually pay per cigarette.
-              </Text>
-              <Text variant='titleSmall' style={styles.fieldLabel}>
-                Currency
-              </Text>
-              <CurrencyPicker
-                disabled={saving}
-                onChange={handleCurrencyChange}
-                value={currencyCode}
-              />
-              <Text variant='titleSmall' style={styles.fieldLabel}>
-                Cost per cigarette
-              </Text>
-              <TextInput
-                key={currencyCode}
-                accessibilityLabel='Cost per cigarette'
-                keyboardType='decimal-pad'
-                left={
-                  <TextInput.Icon
-                    icon={({ size, color }) => (
-                      <AppSymbol
-                        name={getCurrencySymbolName(currencyCode)}
-                        size={size}
-                        color={color}
-                      />
-                    )}
-                  />
+      <PremiumCard style={styles.card}>
+        {step === 1 ? (
+          <>
+            <AppSymbol name='calendar-today' size={28} color={theme.colors.primary} />
+            <Text variant='titleLarge' style={styles.cardTitle}>
+              Cigarettes per day
+            </Text>
+            <Text style={{ color: theme.colors.onSurfaceVariant }}>
+              Think of a typical day, not your best or hardest one.
+            </Text>
+            <View style={styles.counter}>
+              <AnimatedPressable
+                accessibilityLabel='Decrease daily cigarettes'
+                disabled={!dailyCountValid}
+                onPress={() =>
+                  setCigarettesPerDay((value) =>
+                    Math.max(0, Number(value || 0) - 1).toString().replace(/^0$/, ''),
+                  )
                 }
-                mode='outlined'
-                onChangeText={(value) => setCostPerCigarette(value.replace(/[^0-9.]/g, ''))}
-                placeholder='0.00'
-                style={styles.costInput}
-                value={costPerCigarette}
+                style={[styles.counterButton, { borderColor: theme.colors.outlineVariant }]}
+              >
+                <AppSymbol name='minus' size={24} color={theme.colors.onSurface} />
+              </AnimatedPressable>
+              <TextInput
+                accessibilityLabel='Cigarettes per day'
+                keyboardType='number-pad'
+                mode='flat'
+                onChangeText={(value) =>
+                  setCigarettesPerDay(value.replace(/[^0-9]/g, ''))
+                }
+                style={[styles.numberInput, { backgroundColor: theme.colors.surfaceVariant }]}
+                value={cigarettesPerDay}
               />
-            </>
-          )}
-        </PremiumCard>
-
-        {!!message && (
-          <Text
-            accessibilityLiveRegion='polite'
-            style={[styles.message, { color: theme.colors.error }]}
-          >
-            {message}
-          </Text>
+              <AnimatedPressable
+                accessibilityLabel='Increase daily cigarettes'
+                onPress={() =>
+                  setCigarettesPerDay((value) => String(Number(value || 0) + 1))
+                }
+                style={[styles.counterButton, { borderColor: theme.colors.outlineVariant }]}
+              >
+                <AppSymbol name='plus' size={24} color={theme.colors.onSurface} />
+              </AnimatedPressable>
+            </View>
+          </>
+        ) : (
+          <>
+            <AppSymbol name='wallet-outline' size={28} color={theme.colors.primary} />
+            <Text variant='titleLarge' style={styles.cardTitle}>
+              Cost and currency
+            </Text>
+            <Text style={{ color: theme.colors.onSurfaceVariant }}>
+              Pick your currency, then enter what you usually pay per cigarette.
+            </Text>
+            <Text variant='titleSmall' style={styles.fieldLabel}>
+              Currency
+            </Text>
+            <CurrencyPicker
+              disabled={saving}
+              onChange={handleCurrencyChange}
+              value={currencyCode}
+            />
+            <Text variant='titleSmall' style={styles.fieldLabel}>
+              Cost per cigarette
+            </Text>
+            <TextInput
+              key={currencyCode}
+              accessibilityLabel='Cost per cigarette'
+              keyboardType='decimal-pad'
+              left={
+                <TextInput.Icon
+                  icon={({ size, color }) => (
+                    <AppSymbol
+                      name={getCurrencySymbolName(currencyCode)}
+                      size={size}
+                      color={color}
+                    />
+                  )}
+                />
+              }
+              mode='outlined'
+              onChangeText={(value) => setCostPerCigarette(value.replace(/[^0-9.]/g, ''))}
+              placeholder='0.00'
+              style={styles.costInput}
+              value={costPerCigarette}
+            />
+          </>
         )}
+      </PremiumCard>
 
-        <View style={styles.actions}>
-          {step === 2 && (
-            <Button mode='text' onPress={() => setStep(1)}>
-              Back
-            </Button>
-          )}
-          <Button
-            contentStyle={styles.buttonContent}
-            disabled={(step === 1 && !dailyCountValid) || saving}
-            loading={saving}
-            mode='contained'
-            onPress={() => (step === 1 ? setStep(2) : save())}
-            style={styles.primary}
-          >
-            {step === 1 ? 'Continue' : 'Start my journey'}
-          </Button>
-        </View>
+      {!!message && (
         <Text
-          variant='bodySmall'
-          style={[styles.privacy, { color: theme.colors.onSurfaceVariant }]}
+          accessibilityLiveRegion='polite'
+          style={[styles.message, { color: theme.colors.error }]}
         >
-          Your information stays on this device.
+          {message}
         </Text>
-      </ScreenContainer>
-    </KeyboardAvoidingView>
+      )}
+
+      <View style={styles.actions}>
+        {step === 2 && (
+          <Button mode='text' onPress={() => setStep(1)}>
+            Back
+          </Button>
+        )}
+        <Button
+          contentStyle={styles.buttonContent}
+          disabled={(step === 1 && !dailyCountValid) || saving}
+          loading={saving}
+          mode='contained'
+          onPress={() => (step === 1 ? setStep(2) : save())}
+          style={styles.primary}
+        >
+          {step === 1 ? 'Continue' : 'Start my journey'}
+        </Button>
+      </View>
+      <Text
+        variant='bodySmall'
+        style={[styles.privacy, { color: theme.colors.onSurfaceVariant }]}
+      >
+        Your information stays on this device.
+      </Text>
+    </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
   content: { flexGrow: 1, justifyContent: 'center', paddingBottom: 32 },
   brand: { alignItems: 'center', gap: 12, marginBottom: 24 },
   brandIcon: { alignItems: 'center', borderRadius: 999, height: 58, justifyContent: 'center', width: 58 },

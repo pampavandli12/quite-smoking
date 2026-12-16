@@ -1,4 +1,4 @@
-import { dbGetAllAsync, dbGetFirstAsync, dbTransactionAsync } from '@/db/client';
+import { dbGetFirstAsync, dbTransactionAsync } from '@/db/client';
 import { emitDataChange } from '@/services/dataEvents';
 import type {
   CopingStrategy,
@@ -124,13 +124,12 @@ export function getIncompleteCravingSession() {
   );
 }
 
-export async function countThisWeekRescueSessions() {
-  const start = new Date();
-  start.setDate(start.getDate() - start.getDay());
-  start.setHours(0, 0, 0, 0);
-  const rows = await dbGetAllAsync<{ count: number }>(
-    `SELECT COUNT(*) AS count FROM craving_session WHERE started_at >= ?`,
-    [start.getTime()],
+/** Free users get this many Rescue sessions in total; Premium is unlimited. */
+export const FREE_RESCUE_SESSION_LIMIT = 3;
+
+export async function countAllRescueSessions() {
+  const row = await dbGetFirstAsync<{ count: number }>(
+    `SELECT COUNT(*) AS count FROM craving_session`,
   );
-  return rows[0]?.count ?? 0;
+  return row?.count ?? 0;
 }

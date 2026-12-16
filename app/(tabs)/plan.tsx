@@ -19,7 +19,7 @@ import {
   type QuitPlan,
 } from '@/services/quitPlanService';
 import { getEffectivePlanWeek } from '@/utils/quitPlan';
-import { useFocusEffect } from '@react-navigation/native';
+import { useLiveRefresh } from '@/hooks/useLiveRefresh';
 import { useCallback, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import {
@@ -64,7 +64,6 @@ export default function PlanPage() {
 
   const load = useCallback(async () => {
     try {
-      setLoading(true);
       const active = await getActiveQuitPlan();
       setPlan(active ?? null);
       setWeeks(active ? await listPlanWeeks(active.id) : []);
@@ -77,7 +76,7 @@ export default function PlanPage() {
     }
   }, []);
 
-  useFocusEffect(useCallback(() => { load(); }, [load]));
+  useLiveRefresh(load);
 
   const create = async () => {
     const settings = await getSmokingSettings();

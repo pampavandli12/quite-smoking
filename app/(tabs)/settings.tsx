@@ -232,13 +232,13 @@ export default function SettingsPage() {
           </View>
           <View style={{ flex: 1 }}>
             <Text variant='labelLarge' style={{ color: theme.appColors.premium }}>
-              {accessTier === 'premium' ? 'Premium active' : accessTier === 'legacy' ? 'Legacy access' : 'Free plan'}
+              {accessTier === 'premium' ? 'Premium active' : 'Free plan'}
             </Text>
             <Text variant='bodySmall'>Your subscription and feature access.</Text>
           </View>
           <StatusPill label={accessTier} tone='premium' />
         </View>
-        <SettingsRow icon='credit-card-outline' label='Premium and subscription' onPress={() => router.push('/?paywall=true')} />
+        <SettingsRow icon='credit-card-outline' label='Premium and subscription' onPress={() => router.push('/?paywall=true&placement=settings')} />
         <Divider />
         <SettingsRow
           icon='external-link'
@@ -261,7 +261,7 @@ export default function SettingsPage() {
           onPress={async () => {
             const access = await resolveFeatureAccess();
             if (!access.canExportReports) {
-              router.push('/?paywall=true');
+              router.push('/?paywall=true&placement=feature');
               return;
             }
             const result = await exportWeeklyReport();

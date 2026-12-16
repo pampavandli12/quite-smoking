@@ -1,6 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-export const DATABASE_VERSION = 5;
+export const DATABASE_VERSION = 6;
 
 export type DatabaseMigration = {
   version: number;
@@ -144,6 +144,11 @@ export const MIGRATION_5_SQL = `
   );
 `;
 
+// Access is only free or premium; drop the retired legacy-access flag.
+export const MIGRATION_6_SQL = `
+  DELETE FROM app_metadata WHERE key = 'legacy_access';
+`;
+
 export const ENSURE_PRODUCT_TABLES_SQL = `
   CREATE TABLE IF NOT EXISTS app_metadata (
     key TEXT PRIMARY KEY,
@@ -163,25 +168,12 @@ export const DATABASE_MIGRATIONS: DatabaseMigration[] = [
   },
   {
     version: 2,
-    migrate: async (transaction) => {
-      const existing = await transaction.getFirstAsync<{ count: number }>(`
-        SELECT
-          (SELECT COUNT(*) FROM smoking_log) +
-          (SELECT COUNT(*) FROM user_smoking_settings) AS count
-      `);
-      await transaction.execAsync(MIGRATION_2_SQL);
-      if ((existing?.count ?? 0) > 0) {
-        await transaction.runAsync(
-          `INSERT OR IGNORE INTO app_metadata (key, value, updated_at)
-           VALUES ('legacy_access', 'true', ?)`,
-          [Date.now()],
-        );
-      }
-    },
+    migrate: (transaction) => transaction.execAsync(MIGRATION_2_SQL),
   },
   { version: 3, migrate: (transaction) => transaction.execAsync(MIGRATION_3_SQL) },
   { version: 4, migrate: (transaction) => transaction.execAsync(MIGRATION_4_SQL) },
   { version: 5, migrate: (transaction) => transaction.execAsync(MIGRATION_5_SQL) },
+  { version: 6, migrate: (transaction) => transaction.execAsync(MIGRATION_6_SQL) },
 ];
 
 export const CREATE_INDEXES_SQL = `

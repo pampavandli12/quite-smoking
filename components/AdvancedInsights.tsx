@@ -9,7 +9,7 @@ import { StyleSheet, View } from 'react-native';
 import { SafeBarChart } from '@/components/SafeCharts';
 import { Button, Card, Text, useTheme } from 'react-native-paper';
 import { resolveFeatureAccess } from '@/services/accessService';
-import { useFocusEffect } from '@react-navigation/native';
+import { useLiveRefresh } from '@/hooks/useLiveRefresh';
 import { router } from 'expo-router';
 
 function hourLabel(hour: number) {
@@ -41,11 +41,7 @@ export default function AdvancedInsights() {
       });
   }, []);
 
-  useFocusEffect(
-    useCallback(() => {
-      load();
-    }, [load]),
-  );
+  useLiveRefresh(load);
 
   if (!allowed) {
     return (
@@ -64,7 +60,7 @@ export default function AdvancedInsights() {
           <Text style={[styles.copy, { color: theme.colors.onSurfaceVariant }]}>
             Premium identifies peak-risk hours and which coping strategies work best for you.
           </Text>
-          <Button mode='outlined' onPress={() => router.push('/?paywall=true')}>
+          <Button mode='outlined' onPress={() => router.push('/?paywall=true&placement=feature')}>
             See Premium
           </Button>
         </Card.Content>
