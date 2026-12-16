@@ -1,6 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-export const DATABASE_VERSION = 6;
+export const DATABASE_VERSION = 7;
 
 export type DatabaseMigration = {
   version: number;
@@ -149,6 +149,22 @@ export const MIGRATION_6_SQL = `
   DELETE FROM app_metadata WHERE key = 'legacy_access';
 `;
 
+// Plant check-ins and celebrated milestones. New tables only: existing data is untouched
+// and an older build simply ignores them.
+export const MIGRATION_7_SQL = `
+  CREATE TABLE IF NOT EXISTS daily_check_in (
+    day_key TEXT PRIMARY KEY,
+    status TEXT NOT NULL CHECK(status IN ('on_track', 'had_more')),
+    source TEXT NOT NULL DEFAULT 'user',
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS milestone (
+    id TEXT PRIMARY KEY,
+    reached_at INTEGER NOT NULL,
+    celebrated_at INTEGER
+  );
+`;
+
 export const ENSURE_PRODUCT_TABLES_SQL = `
   CREATE TABLE IF NOT EXISTS app_metadata (
     key TEXT PRIMARY KEY,
@@ -158,6 +174,7 @@ export const ENSURE_PRODUCT_TABLES_SQL = `
   ${MIGRATION_3_SQL}
   ${MIGRATION_4_SQL}
   ${MIGRATION_5_SQL}
+  ${MIGRATION_7_SQL}
 `;
 
 export const DATABASE_MIGRATIONS: DatabaseMigration[] = [
@@ -174,6 +191,7 @@ export const DATABASE_MIGRATIONS: DatabaseMigration[] = [
   { version: 4, migrate: (transaction) => transaction.execAsync(MIGRATION_4_SQL) },
   { version: 5, migrate: (transaction) => transaction.execAsync(MIGRATION_5_SQL) },
   { version: 6, migrate: (transaction) => transaction.execAsync(MIGRATION_6_SQL) },
+  { version: 7, migrate: (transaction) => transaction.execAsync(MIGRATION_7_SQL) },
 ];
 
 export const CREATE_INDEXES_SQL = `

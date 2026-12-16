@@ -1,19 +1,6 @@
-import { useEffect, useState } from 'react';
 import { AppSymbol, type AppSymbolName } from '@/components/AppSymbol';
-import {
-  Modal,
-  Pressable,
-  StyleSheet,
-  useWindowDimensions,
-  View,
-} from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Animated, {
-  runOnJS,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
-} from 'react-native-reanimated';
+import { BottomSheet } from '@/components/ui';
+import { StyleSheet, View } from 'react-native';
 import {
   Surface,
   Text,
@@ -33,8 +20,6 @@ type TriggerBottomSheetProps = {
   onSelect: (trigger?: string) => void;
   visible: boolean;
 };
-
-const ANIMATION_DURATION = 220;
 
 const triggerOptions: TriggerOption[] = [
   {
@@ -147,156 +132,66 @@ export default function TriggerBottomSheet({
   visible,
 }: TriggerBottomSheetProps) {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
-  const [isMounted, setIsMounted] = useState(visible);
-  const progress = useSharedValue(0);
   const rippleColor = theme.colors.primary.replace(/[\d.]+\)$/, '0.12)');
-  const sheetColor = theme.colors.elevation?.level2 ?? theme.colors.surface;
-
-  useEffect(() => {
-    if (visible) {
-      setIsMounted(true);
-      progress.value = withTiming(1, { duration: ANIMATION_DURATION });
-      return;
-    }
-
-    progress.value = withTiming(
-      0,
-      { duration: ANIMATION_DURATION },
-      (finished) => {
-        if (finished) {
-          runOnJS(setIsMounted)(false);
-        }
-      },
-    );
-  }, [progress, visible]);
-
-  const backdropStyle = useAnimatedStyle(() => ({
-    opacity: progress.value,
-  }));
-
-  const sheetStyle = useAnimatedStyle(() => ({
-    transform: [
-      {
-        translateY: (1 - progress.value) * Math.min(height * 0.48, 420),
-      },
-    ],
-  }));
-
-  if (!isMounted) {
-    return null;
-  }
 
   return (
-    <Modal
-      animationType='none'
-      onRequestClose={onDismiss}
-      transparent
-      visible={isMounted}
-    >
-      <View style={styles.modalRoot}>
-        <Animated.View style={[styles.backdrop, backdropStyle]}>
-          <Pressable
-            accessibilityRole='button'
-            style={StyleSheet.absoluteFill}
-            onPress={onDismiss}
+    <BottomSheet onDismiss={onDismiss} visible={visible}>
+      <Text variant='headlineSmall' style={styles.title}>
+        What&apos;s your trigger?
+      </Text>
+      <Text
+        variant='bodyMedium'
+        style={[styles.subtitle, { color: theme.colors.onSurfaceVariant }]}
+      >
+        Understanding triggers helps you quit faster
+      </Text>
+
+      <View style={styles.grid}>
+        {triggerOptions.map((option) => (
+          <TriggerButton
+            disabled={loading}
+            key={option.value}
+            option={option}
+            onPress={() => onSelect(option.value)}
           />
-        </Animated.View>
-
-        <Animated.View
-          style={[
-            styles.sheet,
-            {
-              backgroundColor: sheetColor,
-              borderColor: theme.colors.outlineVariant,
-              paddingBottom: Math.max(insets.bottom, 16) + 12,
-            },
-            sheetStyle,
-          ]}
-        >
-          <View style={styles.handle} />
-          <Text variant='headlineSmall' style={styles.title}>
-            What&apos;s your trigger?
-          </Text>
-          <Text
-            variant='bodyMedium'
-            style={[styles.subtitle, { color: theme.colors.onSurfaceVariant }]}
-          >
-            Understanding triggers helps you quit faster
-          </Text>
-
-          <View style={styles.grid}>
-            {triggerOptions.map((option) => (
-              <TriggerButton
-                disabled={loading}
-                key={option.value}
-                option={option}
-                onPress={() => onSelect(option.value)}
-              />
-            ))}
-          </View>
-
-          <Surface
-            elevation={0}
-            mode='flat'
-            style={[
-              styles.skipSurface,
-              {
-                backgroundColor: 'transparent',
-                borderColor: theme.colors.outlineVariant,
-                opacity: loading ? 0.54 : 1,
-              },
-            ]}
-          >
-            <TouchableRipple
-              accessibilityRole='button'
-              borderless
-              disabled={loading}
-              onPress={() => onSelect()}
-              rippleColor={rippleColor}
-              style={styles.skipButton}
-            >
-              <View style={styles.skipContent}>
-                <Text
-                  variant='labelLarge'
-                  style={{ color: theme.colors.onSurfaceVariant }}
-                >
-                  Skip - no specific trigger
-                </Text>
-              </View>
-            </TouchableRipple>
-          </Surface>
-        </Animated.View>
+        ))}
       </View>
-    </Modal>
+
+      <Surface
+        elevation={0}
+        mode='flat'
+        style={[
+          styles.skipSurface,
+          {
+            backgroundColor: 'transparent',
+            borderColor: theme.colors.outlineVariant,
+            opacity: loading ? 0.54 : 1,
+          },
+        ]}
+      >
+        <TouchableRipple
+          accessibilityRole='button'
+          borderless
+          disabled={loading}
+          onPress={() => onSelect()}
+          rippleColor={rippleColor}
+          style={styles.skipButton}
+        >
+          <View style={styles.skipContent}>
+            <Text
+              variant='labelLarge'
+              style={{ color: theme.colors.onSurfaceVariant }}
+            >
+              Skip - no specific trigger
+            </Text>
+          </View>
+        </TouchableRipple>
+      </Surface>
+    </BottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  modalRoot: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  backdrop: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(0, 0, 0, 0.52)',
-  },
-  sheet: {
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 20,
-    paddingTop: 12,
-  },
-  handle: {
-    alignSelf: 'center',
-    backgroundColor: 'rgba(139, 149, 167, 0.28)',
-    borderRadius: 2,
-    height: 4,
-    marginBottom: 20,
-    width: 40,
-  },
   title: {
     fontWeight: '700',
     marginBottom: 4,

@@ -9,6 +9,7 @@ import {
   MIGRATION_4_SQL,
   MIGRATION_5_SQL,
   MIGRATION_6_SQL,
+  MIGRATION_7_SQL,
   NORMALIZE_LEGACY_TIMESTAMPS_SQL,
 } from '../migrations';
 
@@ -290,5 +291,28 @@ describe('database migration', () => {
     expect(database.prepare('PRAGMA user_version').get()).toEqual({
       user_version: DATABASE_VERSION,
     });
+  });
+
+  test('version 7 only adds empty plant tables and can run again', () => {
+    const tables = () =>
+      database
+        .prepare(`SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name`)
+        .all() as { name: string; sql: string }[];
+    for (const sql of [MIGRATION_2_SQL, MIGRATION_3_SQL, MIGRATION_4_SQL, MIGRATION_5_SQL]) {
+      database.exec(sql);
+    }
+    database.exec(MIGRATION_6_SQL);
+    const before = tables();
+
+    database.exec(MIGRATION_7_SQL);
+    database.exec(`INSERT INTO milestone (id, reached_at) VALUES ('stage_1', 1)`);
+    database.exec(MIGRATION_7_SQL);
+
+    const added = tables().filter((table) => !before.some((old) => old.name === table.name));
+    expect(added.map((table) => table.name)).toEqual(['daily_check_in', 'milestone']);
+    expect(tables()).toEqual(expect.arrayContaining(before));
+    expect(database.prepare('SELECT id, celebrated_at FROM milestone').all()).toEqual([
+      { id: 'stage_1', celebrated_at: null },
+    ]);
   });
 });

@@ -1,28 +1,52 @@
 import { deleteSmokingLog, logSmokingEvent } from '@/db';
+import type { CheckInStatus } from '@/db/plantQueries';
 import { emitDataChange } from '@/services/dataEvents';
+import { setHomeMomentVisible } from '@/services/homeMoments';
+import {
+  answerCheckIns,
+  dismissNamePrompt,
+  dismissPlantIntro,
+  savePlantName,
+  skipCheckInsThrough,
+  type PlantSnapshot,
+} from '@/services/plantService';
 import TriggerBottomSheet from '@/components/TriggerBottomSheet';
 import { AppSymbol, appSymbolSource } from '@/components/AppSymbol';
+import { CelebrationHost } from '@/components/CelebrationHost';
+import {
+  CatchUpSheet,
+  PlantIntroSheet,
+  PlantNameSheet,
+} from '@/components/PlantSheets';
+import { PlantView } from '@/components/PlantView';
 import {
   AnimatedNumber,
-  MetricCard,
+  AnimatedPressable,
   PremiumCard,
-  ProgressRing,
+  ProgressBar,
   ScreenContainer,
   ScreenHeader,
   SectionHeader,
+  SkeletonCard,
+  StatTile,
+  StatusPill,
 } from '@/components/ui';
 import { getHomeSnapshot, type HomeSnapshot } from '@/services/homeSnapshotService';
+import { headingFont, type AppTheme } from '@/theme';
 import {
   detectCurrencyFromDevice,
   formatMoney,
   type CurrencyCode,
 } from '@/utils/currency';
+import { addDays, toDayKey } from '@/utils/dayKey';
+import { haptics } from '@/utils/haptics';
+import { getNextGoal } from '@/utils/milestones';
 import { useLiveRefresh } from '@/hooks/useLiveRefresh';
-import * as Haptics from 'expo-haptics';
+import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useIsFocused } from 'expo-router/react-navigation';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import Animated, { FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Button,
@@ -40,6 +64,9 @@ const initialSnapshot: HomeSnapshot = {
   dailyTarget: 0,
   moneySaved: 0,
   currencyCode: detectCurrencyFromDevice(),
+  motivation: null,
+  hasPlan: false,
+  plant: null,
 };
 
 const LOAD_ERROR_MESSAGE = 'Your latest numbers could not be loaded.';
@@ -51,11 +78,98 @@ function timeLabel(timestamp: number | string) {
   });
 }
 
+function greeting(hour = new Date().getHours()) {
+  if (hour < 12) return 'Good morning';
+  return hour < 18 ? 'Good afternoon' : 'Good evening';
+}
+
+const plural = (count: number, one: string, many = `${one}s`) =>
+  `${count} ${count === 1 ? one : many}`;
+
+function PlantHero({
+  plant,
+  animate,
+  waterKey,
+}: {
+  plant: PlantSnapshot;
+  animate: boolean;
+  waterKey: number;
+}) {
+  const theme = useTheme<AppTheme>();
+  const { model } = plant;
+  const thirsty = model.state === 'thirsty';
+  const name = plant.name ?? 'Your plant';
+  const next = model.nextStage
+    ? `${plural(model.goodDaysToNext, 'good day')} to ${model.nextStage.name}`
+    : 'Fully grown. Keep it blooming.';
+  return (
+    <AnimatedPressable
+      accessibilityHint='Opens your plant’s journey'
+      accessibilityLabel={`${name}, ${model.stage.name}. ${plural(
+        model.goodDays,
+        'good day',
+      )}. ${next}${thirsty ? '. Thirsty today' : ''}`}
+      accessibilityRole='button'
+      onPress={() => router.push('/tree')}
+    >
+      <LinearGradient
+        colors={[theme.appColors.plantTop, theme.appColors.plantBottom]}
+        style={styles.hero}
+      >
+        <View style={styles.heroTop}>
+          <StatusPill
+            label={thirsty ? 'Thirsty today' : model.stage.name}
+            tone={thirsty ? 'warning' : 'success'}
+          />
+          <View style={styles.blooms}>
+            <AppSymbol name='flower' size={18} color={theme.appColors.bloom} />
+            <Text variant='labelLarge'>{plural(model.blooms, 'bloom')}</Text>
+          </View>
+        </View>
+        <PlantView
+          size={186}
+          stage={model.stage.id}
+          sway={animate}
+          thirsty={thirsty}
+          waterKey={waterKey}
+        />
+        <Text
+          maxFontSizeMultiplier={1.3}
+          style={[styles.heroNumber, { color: theme.colors.onPrimaryContainer }]}
+        >
+          <AnimatedNumber value={model.goodDays} />
+        </Text>
+        <Text variant='bodyLarge' style={{ color: theme.colors.onSurfaceVariant }}>
+          {model.goodDays === 1 ? 'good day' : 'good days'}
+          {plant.name ? ` with ${plant.name}` : ''}
+        </Text>
+        <View style={styles.heroProgress}>
+          <ProgressBar progress={model.progress} />
+          <Text
+            variant='bodySmall'
+            style={[styles.heroNext, { color: theme.colors.onSurfaceVariant }]}
+          >
+            {next}
+          </Text>
+        </View>
+      </LinearGradient>
+    </AnimatedPressable>
+  );
+}
+
 export default function HomePage() {
-  const theme = useTheme();
+  const theme = useTheme<AppTheme>();
   const insets = useSafeAreaInsets();
   const [snapshot, setSnapshot] = useState(initialSnapshot);
+  const isFocused = useIsFocused();
   const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [waterKey, setWaterKey] = useState(0);
+  const [notice, setNotice] = useState('');
+  const [answering, setAnswering] = useState(false);
+  const [nameVisible, setNameVisible] = useState(false);
+  const [catchUpDismissed, setCatchUpDismissed] = useState(false);
+  const [celebrating, setCelebrating] = useState(false);
   const [logging, setLogging] = useState(false);
   const [triggerVisible, setTriggerVisible] = useState(false);
   const [undoLogId, setUndoLogId] = useState<number>();
@@ -73,6 +187,7 @@ export default function HomePage() {
       if (requestId !== loadRequestId.current) return;
       setCurrencyCode(snapshot.currencyCode);
       setSnapshot(snapshot);
+      setLoaded(true);
     } catch (error) {
       console.error('Error loading Home:', error);
       if (requestId === loadRequestId.current) {
@@ -85,22 +200,51 @@ export default function HomePage() {
 
   useLiveRefresh(load);
 
-  const weeklyTotal = useMemo(
-    () => snapshot.weekly.reduce((sum, value) => sum + value, 0),
-    [snapshot.weekly],
-  );
-  const progress =
-    snapshot.dailyTarget > 0
-      ? snapshot.today / snapshot.dailyTarget
-      : snapshot.today > 0
-        ? 1
-        : 0;
-  const supportiveCopy =
-    snapshot.today === 0
-      ? 'A fresh day. Take it one choice at a time.'
-      : snapshot.dailyTarget > 0 && snapshot.today <= snapshot.dailyTarget
-        ? 'You are still within today’s plan.'
-        : 'Recorded without judgment. Your plan continues.';
+  const { plant } = snapshot;
+  const thirsty = plant?.model.state === 'thirsty';
+  const yesterdayKey = addDays(toDayKey(Date.now()), -1);
+  const unanswered = plant?.model.unansweredDays ?? [];
+  const asksYesterday = unanswered.at(-1) === yesterdayKey;
+  const needsCatchUp = asksYesterday && unanswered.length > 1;
+  const introVisible = isFocused && plant?.showIntro === true;
+  const catchUpVisible =
+    isFocused && needsCatchUp && !introVisible && !catchUpDismissed && !celebrating;
+  const goal = plant ? getNextGoal(plant.model, currencyCode) : null;
+  const overTarget = snapshot.dailyTarget > 0 && snapshot.today > snapshot.dailyTarget;
+
+  const momentVisible =
+    celebrating || introVisible || catchUpVisible || (isFocused && nameVisible);
+  useEffect(() => {
+    setHomeMomentVisible(momentVisible);
+    return () => setHomeMomentVisible(false);
+  }, [momentVisible]);
+
+  const answer = async (answers: { day: string; status: CheckInStatus }[]) => {
+    setAnswering(true);
+    const result = await answerCheckIns(answers);
+    setAnswering(false);
+    if (!result.success) {
+      setErrorMessage('Your check-in could not be saved. Please try again.');
+      return;
+    }
+    if (answers.some((item) => item.status === 'on_track')) {
+      haptics.tap();
+      setWaterKey((key) => key + 1);
+      setNotice(
+        answers.length === 1 ? 'Watered. Yesterday counts.' : 'Watered. Thanks for checking in.',
+      );
+    } else {
+      setNotice('Thanks for being honest. Your plant keeps everything it has grown.');
+    }
+  };
+
+  const saveName = async (name: string) => {
+    setNameVisible(false);
+    const result = await savePlantName(name);
+    if (!result.success) {
+      setErrorMessage('The name could not be saved. Please try again.');
+    }
+  };
 
   const handleLog = useCallback(
     async (trigger?: string) => {
@@ -124,67 +268,190 @@ export default function HomePage() {
     [],
   );
 
+  const contextCard = !plant ? null : thirsty ? (
+    <PremiumCard
+      style={[styles.gap, { backgroundColor: theme.appColors.warningContainer }]}
+    >
+      <Text variant='titleMedium'>Your progress isn’t erased</Text>
+      <Text variant='bodyMedium' style={styles.cardCopy}>
+        {plant.name ?? 'Your plant'} keeps all {plural(plant.model.goodDays, 'good day')}.
+        Tomorrow is a new one.
+      </Text>
+      <Button
+        mode='contained-tonal'
+        onPress={() => router.push('/(tabs)/rescue')}
+        style={styles.cardButton}
+      >
+        Start a Rescue
+      </Button>
+    </PremiumCard>
+  ) : asksYesterday ? (
+    <PremiumCard style={styles.gap}>
+      <Text variant='titleMedium'>
+        {needsCatchUp ? `${unanswered.length} days to check in` : 'How did yesterday go?'}
+      </Text>
+      <Text
+        variant='bodyMedium'
+        style={[styles.cardCopy, { color: theme.colors.onSurfaceVariant }]}
+      >
+        {needsCatchUp
+          ? 'Tell us how they went so your plant can grow.'
+          : 'A day on track waters your plant.'}
+      </Text>
+      {needsCatchUp ? (
+        <Button
+          mode='contained'
+          onPress={() => setCatchUpDismissed(false)}
+          style={styles.cardButton}
+        >
+          Check in
+        </Button>
+      ) : (
+        <View style={styles.cardActions}>
+          <Button
+            disabled={answering}
+            mode='contained'
+            onPress={() => void answer([{ day: yesterdayKey, status: 'on_track' }])}
+            style={styles.action}
+          >
+            On track
+          </Button>
+          <Button
+            disabled={answering}
+            mode='contained-tonal'
+            onPress={() => void answer([{ day: yesterdayKey, status: 'had_more' }])}
+            style={styles.action}
+          >
+            Had a few more
+          </Button>
+        </View>
+      )}
+    </PremiumCard>
+  ) : plant.showNamePrompt ? (
+    <PremiumCard style={styles.gap}>
+      <Text variant='titleMedium'>Give your plant a name</Text>
+      <Text
+        variant='bodyMedium'
+        style={[styles.cardCopy, { color: theme.colors.onSurfaceVariant }]}
+      >
+        Someone or something you’re doing this for.
+      </Text>
+      <View style={styles.cardActions}>
+        <Button mode='contained' onPress={() => setNameVisible(true)} style={styles.action}>
+          Name it
+        </Button>
+        <Button mode='text' onPress={() => void dismissNamePrompt()} style={styles.action}>
+          Not now
+        </Button>
+      </View>
+    </PremiumCard>
+  ) : null;
+
   return (
     <>
       <ScreenContainer>
         <ScreenHeader
-          title='Today'
+          title={greeting()}
           subtitle={new Date().toLocaleDateString([], {
             weekday: 'long',
             month: 'long',
             day: 'numeric',
           })}
           action={
-            <View style={[styles.avatar, { backgroundColor: theme.colors.primaryContainer }]}>
+            <AnimatedPressable
+              accessibilityLabel='Open your plant’s journey'
+              accessibilityRole='button'
+              onPress={() => router.push('/tree')}
+              style={[styles.avatar, { backgroundColor: theme.colors.primaryContainer }]}
+            >
               <AppSymbol name='leaf' size={22} color={theme.colors.primary} />
-            </View>
+            </AnimatedPressable>
           }
         />
 
-        <Animated.View entering={FadeInDown.duration(260)}>
-          <PremiumCard
-            style={[
-              styles.hero,
-              { backgroundColor: theme.colors.primaryContainer },
-            ]}
-          >
-            <View style={styles.heroRow}>
-              <ProgressRing
-                progress={progress}
-                size={126}
-                accessibilityLabel={`${snapshot.today} of ${snapshot.dailyTarget || 'no'} daily target`}
+        {plant ? (
+          <PlantHero animate={isFocused} plant={plant} waterKey={waterKey} />
+        ) : loaded ? (
+          <PremiumCard>
+            <Text variant='titleMedium'>Your plant is resting</Text>
+            <Text
+              variant='bodyMedium'
+              style={[styles.cardCopy, { color: theme.colors.onSurfaceVariant }]}
+            >
+              It could not be loaded just now. Your records are safe and everything else works.
+            </Text>
+          </PremiumCard>
+        ) : (
+          <SkeletonCard />
+        )}
+
+        {contextCard}
+
+        <View style={styles.tiles}>
+          <StatTile
+            accessibilityLabel={`${snapshot.streak} day smoke-free streak`}
+            icon='fire'
+            label='Smoke-free streak'
+            value={plural(snapshot.streak, 'day')}
+          />
+          {plant ? (
+            <>
+              <StatTile
+                accessibilityLabel={`${plant.model.avoidedTotal} cigarettes avoided in total`}
+                icon='lightning-bolt'
+                label='Avoided'
+                value={plant.model.avoidedTotal.toLocaleString()}
+              />
+              <StatTile
+                accessibilityLabel={`${formatMoney(plant.model.savedTotalCents / 100, currencyCode, { compact: true })} saved in total`}
+                icon='wallet-outline'
+                label='Saved in total'
+                value={formatMoney(plant.model.savedTotalCents / 100, currencyCode, {
+                  compact: true,
+                })}
+              />
+            </>
+          ) : null}
+        </View>
+
+        <PremiumCard style={styles.gapSmall}>
+          <View style={styles.today}>
+            <View
+              accessible
+              accessibilityLabel={`${snapshot.today} of ${snapshot.dailyTarget || 'no'} daily target`}
+              style={styles.todayItem}
+            >
+              <Text variant='bodySmall' style={{ color: theme.colors.onSurfaceVariant }}>
+                Smoked today
+              </Text>
+              <Text
+                variant='titleLarge'
+                style={overTarget && { color: theme.appColors.warning }}
               >
-                <Text variant='displaySmall' style={styles.heroNumber}>
-                  <AnimatedNumber value={snapshot.today} />
-                </Text>
-                <Text variant='labelMedium'>
-                  of {snapshot.dailyTarget || '—'}
-                </Text>
-              </ProgressRing>
-              <View style={styles.heroCopy}>
-                <Text variant='titleLarge' style={styles.heroTitle}>
-                  Your daily rhythm
-                </Text>
+                <AnimatedNumber value={snapshot.today} />
                 <Text
                   variant='bodyMedium'
-                  style={{ color: theme.colors.onSurfaceVariant }}
+                  style={{ color: theme.colors.onSurfaceVariant, lineHeight: undefined }}
                 >
-                  {supportiveCopy}
+                  {snapshot.hasPlan
+                    ? ` of ${snapshot.dailyTarget}`
+                    : snapshot.dailyTarget
+                      ? ` · usually ${snapshot.dailyTarget}`
+                      : ''}
                 </Text>
-                <View style={styles.smokeFreeRow}>
-                  <AppSymbol
-                    name='weather-sunset-up'
-                    size={18}
-                    color={theme.colors.primary}
-                  />
-                  <Text variant='labelLarge'>
-                    {snapshot.streak} smoke-free day{snapshot.streak === 1 ? '' : 's'}
-                  </Text>
-                </View>
-              </View>
+              </Text>
             </View>
-          </PremiumCard>
-        </Animated.View>
+            <View style={[styles.divider, { backgroundColor: theme.colors.outlineVariant }]} />
+            <View style={styles.todayItem}>
+              <Text variant='bodySmall' style={{ color: theme.colors.onSurfaceVariant }}>
+                Saved today
+              </Text>
+              <Text variant='titleLarge'>
+                {formatMoney(snapshot.moneySaved, currencyCode, { compact: true })}
+              </Text>
+            </View>
+          </View>
+        </PremiumCard>
 
         <View style={styles.actions}>
           <Button
@@ -197,14 +464,14 @@ export default function HomePage() {
             I&apos;m craving
           </Button>
           <Button
-            mode='outlined'
+            mode='contained-tonal'
             icon={appSymbolSource('plus')}
             style={styles.action}
             contentStyle={styles.actionContent}
             loading={logging}
             disabled={loading || logging}
             onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              haptics.tap();
               setTriggerVisible(true);
             }}
           >
@@ -212,31 +479,46 @@ export default function HomePage() {
           </Button>
         </View>
 
-        <View style={styles.metrics}>
-          <MetricCard
-            label='Current streak'
-            value={snapshot.streak}
-            unit='days'
-            icon='fire'
-            tone='success'
-            accessibilityLabel={`${snapshot.streak} day smoke-free streak`}
-          />
-          <MetricCard
-            label='Saved today'
-            value={formatMoney(snapshot.moneySaved, currencyCode, {
-              compact: true,
-            })}
-            icon='wallet-outline'
-            tone='success'
-            accessibilityLabel={`${formatMoney(snapshot.moneySaved, currencyCode, {
-              compact: true,
-            })} saved today`}
-          />
-        </View>
+        {snapshot.motivation ? (
+          <PremiumCard style={styles.gap}>
+            <View style={styles.reasonHeading}>
+              <AppSymbol name='heart-outline' size={16} color={theme.colors.primary} />
+              <Text variant='bodySmall' style={{ color: theme.colors.onSurfaceVariant }}>
+                Why you started
+              </Text>
+            </View>
+            <Text variant='titleMedium' style={styles.cardCopy}>
+              {snapshot.motivation}
+            </Text>
+          </PremiumCard>
+        ) : null}
+
+        {goal ? (
+          <PremiumCard style={styles.gap}>
+            <View style={styles.goal}>
+              <View style={[styles.activityIcon, { backgroundColor: theme.colors.primaryContainer }]}>
+                <AppSymbol name='trophy' size={20} color={theme.colors.primary} />
+              </View>
+              <View style={styles.flex}>
+                <Text variant='titleSmall'>
+                  {goal.kind === 'money'
+                    ? `${formatMoney(goal.target, currencyCode, { compact: true })} saved`
+                    : `${plural(goal.target, 'craving')} beaten`}
+                </Text>
+                <Text variant='bodySmall' style={{ color: theme.colors.onSurfaceVariant }}>
+                  {goal.kind === 'money'
+                    ? formatMoney(goal.remaining, currencyCode, { compact: true })
+                    : goal.remaining}{' '}
+                  to go
+                </Text>
+              </View>
+            </View>
+            <ProgressBar accessibilityLabel='Next milestone' progress={goal.progress} />
+          </PremiumCard>
+        ) : null}
 
         <SectionHeader
           title='Recent activity'
-          subtitle='Your latest recorded moments'
           action={<Button compact onPress={() => router.push('/history')}>History</Button>}
         />
         <PremiumCard>
@@ -260,7 +542,7 @@ export default function HomePage() {
                     color={theme.colors.onSurfaceVariant}
                   />
                 </View>
-                <View style={{ flex: 1 }}>
+                <View style={styles.flex}>
                   <Text variant='titleSmall'>Cigarette recorded</Text>
                   <Text variant='bodySmall' style={{ color: theme.colors.onSurfaceVariant }}>
                     {timeLabel(log.timestamp)}
@@ -270,28 +552,44 @@ export default function HomePage() {
             ))
           )}
         </PremiumCard>
-
-        <SectionHeader title='This week' subtitle='A gentle view of your pattern' />
-        <PremiumCard>
-          <View style={styles.insightRow}>
-            <View>
-              <Text variant='displaySmall' style={styles.insightNumber}>{weeklyTotal}</Text>
-              <Text style={{ color: theme.colors.onSurfaceVariant }}>recorded this week</Text>
-            </View>
-            <View style={[styles.insightIcon, { backgroundColor: theme.colors.secondaryContainer }]}>
-              <AppSymbol
-                name='chart-timeline-variant'
-                size={26}
-                color={theme.colors.secondary}
-              />
-            </View>
-          </View>
-          <Button mode='text' onPress={() => router.push('/(tabs)/stats')}>
-            Explore your progress
-          </Button>
-        </PremiumCard>
       </ScreenContainer>
 
+      {plant ? (
+        <PlantIntroSheet
+          onDone={() => void dismissPlantIntro()}
+          plant={plant}
+          visible={introVisible}
+        />
+      ) : null}
+      {unanswered.length > 1 ? (
+        <CatchUpSheet
+          days={unanswered}
+          onAnswer={(answers) => void answer(answers)}
+          onDismiss={() => setCatchUpDismissed(true)}
+          onSkip={() => void skipCheckInsThrough(yesterdayKey)}
+          saving={answering}
+          visible={catchUpVisible}
+        />
+      ) : null}
+      <PlantNameSheet
+        initialName={plant?.name ?? null}
+        onDismiss={() => setNameVisible(false)}
+        onSave={(name) => void saveName(name)}
+        visible={isFocused && nameVisible}
+      />
+      <CelebrationHost
+        blocked={
+          !isFocused ||
+          loading ||
+          introVisible ||
+          catchUpVisible ||
+          nameVisible ||
+          triggerVisible
+        }
+        currencyCode={currencyCode}
+        onVisibleChange={setCelebrating}
+        plant={plant}
+      />
       <TriggerBottomSheet
         loading={logging}
         visible={triggerVisible}
@@ -325,6 +623,18 @@ export default function HomePage() {
         Recorded without judgment. Your plan continues.
       </Snackbar>
       <Snackbar
+        visible={notice !== ''}
+        duration={3000}
+        onDismiss={() => setNotice('')}
+        style={styles.snackbar}
+        wrapperStyle={[
+          styles.snackbarWrapper,
+          { bottom: Math.max(insets.bottom, 12) + 74 },
+        ]}
+      >
+        {notice}
+      </Snackbar>
+      <Snackbar
         visible={errorMessage !== ''}
         duration={7000}
         onDismiss={() => setErrorMessage('')}
@@ -346,22 +656,40 @@ export default function HomePage() {
 }
 
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
   avatar: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
-  hero: { overflow: 'hidden' },
-  heroRow: { flexDirection: 'row', alignItems: 'center', gap: 20 },
-  heroNumber: { fontWeight: '800', fontVariant: ['tabular-nums'] },
-  heroCopy: { flex: 1, gap: 8 },
-  heroTitle: { fontWeight: '700' },
-  smokeFreeRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 },
-  actions: { flexDirection: 'row', gap: 12, marginTop: 18 },
-  action: { flex: 1, borderRadius: 14 },
-  actionContent: { minHeight: 52 },
-  metrics: { flexDirection: 'row', gap: 12, marginTop: 12 },
+  hero: { alignItems: 'center', borderRadius: 32, overflow: 'hidden', padding: 16 },
+  heroTop: {
+    alignItems: 'center',
+    alignSelf: 'stretch',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  blooms: { alignItems: 'center', flexDirection: 'row', gap: 6 },
+  heroNumber: {
+    fontFamily: headingFont.extraBold,
+    fontSize: 56,
+    fontVariant: ['tabular-nums'],
+    lineHeight: 64,
+  },
+  heroProgress: { marginTop: 14, maxWidth: 280, width: '100%' },
+  heroNext: { marginTop: 8, textAlign: 'center' },
+  gap: { marginTop: 12 },
+  gapSmall: { marginTop: 8 },
+  cardCopy: { marginTop: 4 },
+  cardButton: { alignSelf: 'flex-start', marginTop: 12 },
+  cardActions: { flexDirection: 'row', gap: 10, marginTop: 14 },
+  tiles: { flexDirection: 'row', gap: 8, marginTop: 12 },
+  today: { alignItems: 'center', flexDirection: 'row' },
+  todayItem: { alignItems: 'center', flex: 1, gap: 2 },
+  divider: { height: 36, width: 1 },
+  actions: { flexDirection: 'row', gap: 10, marginTop: 14 },
+  action: { flex: 1, borderRadius: 28 },
+  actionContent: { minHeight: 56 },
+  reasonHeading: { alignItems: 'center', flexDirection: 'row', gap: 6 },
+  goal: { alignItems: 'center', flexDirection: 'row', gap: 12, marginBottom: 12 },
   activityRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 },
   activityIcon: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
-  insightRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  insightNumber: { fontWeight: '800' },
-  insightIcon: { width: 52, height: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   snackbar: {
     borderRadius: 16,
   },

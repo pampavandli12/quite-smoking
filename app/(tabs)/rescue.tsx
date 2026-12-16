@@ -6,65 +6,119 @@ import {
   getRecommendedStrategy,
   startCravingSession,
 } from '@/services/cravingService';
-import type { CopingStrategy, CravingOutcome } from '@/services/types';
+import { getHomeSnapshot } from '@/services/homeSnapshotService';
+import type { PlantSnapshot } from '@/services/plantService';
+import type { CopingStrategy } from '@/services/types';
+import { resolveRescueAnswer, type RescueAnswer } from '@/utils/rescueOutcome';
+import { haptics } from '@/utils/haptics';
+import { PlantView } from '@/components/PlantView';
 import {
-  EmptyState,
+  Appear,
   PremiumCard,
   ProgressRing,
   ScreenContainer,
   ScreenHeader,
-  StatusPill,
+  SectionHeader,
+  Segmented,
 } from '@/components/ui';
-import { appSymbolSource } from '@/components/AppSymbol';
+import { AppSymbol, appSymbolSource, type AppSymbolName } from '@/components/AppSymbol';
 import { resolveFeatureAccess } from '@/services/accessService';
 import { useAppMotion } from '@/hooks/useAppMotion';
-import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
+import type { AppTheme } from '@/theme';
 import { StyleSheet, View } from 'react-native';
 import Animated, {
-  FadeIn,
-  FadeInRight,
-  FadeOutLeft,
+  Easing,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
+  withSequence,
   withTiming,
 } from 'react-native-reanimated';
 import {
   Button,
-  Chip,
-  SegmentedButtons,
-  Surface,
   Text,
   TouchableRipple,
   useTheme,
 } from 'react-native-paper';
 
-const triggers = ['stress', 'coffee', 'boredom', 'after meals', 'anxiety'];
-const strategyLabels: Record<CopingStrategy, string> = {
-  breathing: 'Slow breathing',
-  walk: 'Take a short walk',
-  water: 'Drink water',
-  distraction: 'Quick distraction',
-  urge_surfing: 'Ride the urge',
-  custom: 'My own strategy',
+// Values are stored and used for learning. Only the labels are for display.
+const triggers: { value: string; label: string; icon: AppSymbolName }[] = [
+  { value: 'stress', label: 'Stress', icon: 'lightning-bolt' },
+  { value: 'coffee', label: 'Coffee', icon: 'coffee' },
+  { value: 'boredom', label: 'Boredom', icon: 'clock-outline' },
+  { value: 'after meals', label: 'After meals', icon: 'silverware-fork-knife' },
+  { value: 'anxiety', label: 'Anxiety', icon: 'wind' },
+];
+const strategies: Record<
+  CopingStrategy,
+  { title: string; copy: string; icon: AppSymbolName }
+> = {
+  breathing: {
+    title: 'Slow breathing',
+    copy: 'Breathe in gently, then let the breath out for a little longer.',
+    icon: 'wind',
+  },
+  walk: {
+    title: 'Take a short walk',
+    copy: 'Change your scene. Even a lap around the room helps.',
+    icon: 'walk',
+  },
+  water: {
+    title: 'Drink water',
+    copy: 'Slow sips give your hands and mouth something to do.',
+    icon: 'water-outline',
+  },
+  distraction: {
+    title: 'Quick distraction',
+    copy: 'Pick one small task and stay with it until the timer ends.',
+    icon: 'sparkles',
+  },
+  urge_surfing: {
+    title: 'Ride the urge',
+    copy: 'Notice it rise, peak and fade. You don’t have to act on it.',
+    icon: 'chart-line-variant',
+  },
+  custom: {
+    title: 'My own strategy',
+    copy: 'Do the thing that has helped you before.',
+    icon: 'heart-outline',
+  },
 };
+const answers: { value: RescueAnswer; title: string; copy: string }[] = [
+  { value: 'gone', title: 'Gone', copy: 'It passed completely' },
+  { value: 'much_weaker', title: 'Much weaker', copy: 'Barely there' },
+  { value: 'bit_weaker', title: 'A bit weaker', copy: 'Still noticeable' },
+  { value: 'same', title: 'About the same', copy: 'Still strong, but you waited' },
+];
+const headings = {
+  'check-in': ['Rescue', 'Ride out the craving'],
+  timer: ['Breathe', 'The urge will rise, peak and fade'],
+  outcome: ['Check in', 'How is the craving now?'],
+  complete: ['Check-in complete', ''],
+} as const;
+const BREATH_IN_SECONDS = 4;
+const BREATH_OUT_SECONDS = 6;
 const stepIndex = { 'check-in': 0, timer: 1, outcome: 2, complete: 3 } as const;
 const intensityOptions = [2, 4, 6, 8, 10];
 type Step = keyof typeof stepIndex;
 
 export default function RescuePage() {
-  const theme = useTheme();
+  const theme = useTheme<AppTheme>();
   const { reduceMotion } = useAppMotion();
   const [step, setStep] = useState<Step>('check-in');
   const [trigger, setTrigger] = useState('stress');
-  const [intensity, setIntensity] = useState('5');
+  const [intensity, setIntensity] = useState('6');
   const [duration, setDuration] = useState('180');
   const [strategy, setStrategy] = useState<CopingStrategy>('breathing');
   const [sessionId, setSessionId] = useState<number>();
   const [remaining, setRemaining] = useState(180);
   const [paused, setPaused] = useState(false);
+  const [finishing, setFinishing] = useState(false);
+  const [smoked, setSmoked] = useState(false);
+  const [plant, setPlant] = useState<PlantSnapshot | null>(null);
+  const [waterKey, setWaterKey] = useState(0);
   const [message, setMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const breathing = useSharedValue(1);
@@ -103,21 +157,20 @@ export default function RescuePage() {
   }, [paused, remaining, step]);
 
   useEffect(() => {
-    if (
-      step === 'timer' &&
-      strategy === 'breathing' &&
-      !paused &&
-      !reduceMotion
-    ) {
+    if (step === 'timer' && !paused && !reduceMotion) {
+      const easing = Easing.inOut(Easing.sin);
+      breathing.value = 0.74;
       breathing.value = withRepeat(
-        withTiming(1.12, { duration: 3000 }),
+        withSequence(
+          withTiming(1, { duration: BREATH_IN_SECONDS * 1000, easing }),
+          withTiming(0.74, { duration: BREATH_OUT_SECONDS * 1000, easing }),
+        ),
         -1,
-        true,
       );
     } else {
-      breathing.value = withTiming(1);
+      breathing.value = withTiming(0.88);
     }
-  }, [breathing, paused, reduceMotion, step, strategy]);
+  }, [breathing, paused, reduceMotion, step]);
 
   const breathingStyle = useAnimatedStyle(() => ({
     transform: [{ scale: breathing.value }],
@@ -146,7 +199,7 @@ export default function RescuePage() {
       setRemaining(seconds);
       setPaused(false);
       setStep('timer');
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      haptics.tap();
     } catch (error) {
       console.error('Error starting Rescue:', error);
       setErrorMessage('Rescue could not start. Please try again.');
@@ -154,17 +207,25 @@ export default function RescuePage() {
   }, [duration, intensity, strategy, trigger]);
 
   const finish = useCallback(
-    async (outcome: CravingOutcome) => {
+    async (answer: RescueAnswer) => {
       if (!sessionId) return;
+      const { outcome, intensityAfter } = resolveRescueAnswer(
+        answer,
+        Number(intensity),
+      );
+      setFinishing(true);
       const result = await completeCravingSession({
         id: sessionId,
-        intensityAfter: Math.max(1, Number(intensity) - 2),
+        intensityAfter,
         outcome,
       });
+      setFinishing(false);
       if (!result.success) {
         setErrorMessage('This check-in could not be saved. Please try again.');
         return;
       }
+      setErrorMessage('');
+      setSmoked(outcome === 'smoked');
       setMessage(
         outcome === 'resisted'
           ? 'You made space between the urge and the action.'
@@ -174,8 +235,13 @@ export default function RescuePage() {
       );
       setStep('complete');
       if (outcome !== 'smoked') {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        haptics.success();
+        setWaterKey((key) => key + 1);
       }
+      // Only decorates the last step; the result is already saved.
+      getHomeSnapshot()
+        .then((snapshot) => setPlant(snapshot.plant))
+        .catch((error) => console.error('Error loading plant:', error));
     },
     [intensity, sessionId],
   );
@@ -185,24 +251,22 @@ export default function RescuePage() {
     setSessionId(undefined);
     setPaused(false);
     setErrorMessage('');
+    setPlant(null);
   };
+
+  const elapsed = Math.max(0, Number(duration) - remaining);
+  const breathingIn =
+    elapsed % (BREATH_IN_SECONDS + BREATH_OUT_SECONDS) < BREATH_IN_SECONDS;
+  const [heading, headingCopy] = headings[step];
 
   return (
     <ScreenContainer>
-      <ScreenHeader
-        title='Craving rescue'
-        subtitle='Pause, notice the urge, and choose what happens next.'
-      />
-      <View style={styles.progressHeading}>
-        <Text
-          variant='labelMedium'
-          style={{ color: theme.colors.onSurfaceVariant }}
-        >
-          Rescue progress
-        </Text>
-        <StatusPill label={`Step ${stepIndex[step] + 1} of 4`} />
-      </View>
-      <View style={styles.stepTrack}>
+      <ScreenHeader title={heading} subtitle={headingCopy || undefined} />
+      <View
+        accessible
+        accessibilityLabel={`Step ${stepIndex[step] + 1} of 4`}
+        style={styles.stepTrack}
+      >
         {Object.keys(stepIndex).map((key, index) => (
           <View
             key={key}
@@ -225,54 +289,28 @@ export default function RescuePage() {
         </Text>
       ) : null}
 
-      <Animated.View
-        key={step}
-        entering={
-          reduceMotion ? FadeIn.duration(80) : FadeInRight.duration(220)
-        }
-        exiting={reduceMotion ? undefined : FadeOutLeft.duration(140)}
-      >
+      <Appear key={step} slide={24}>
         {step === 'check-in' && (
-          <PremiumCard style={styles.card}>
-            <Text variant='titleLarge' style={styles.cardTitle}>
-              What is behind this urge?
-            </Text>
-            <Text style={{ color: theme.colors.onSurfaceVariant }}>
-              Choose the closest match. There is no wrong answer.
-            </Text>
-            <View style={styles.chips}>
-              {triggers.map((item) => (
-                <Chip
-                  key={item}
-                  selected={trigger === item}
-                  onPress={() => setTrigger(item)}
-                >
-                  {item}
-                </Chip>
-              ))}
-            </View>
-            <Text variant='titleMedium' style={styles.section}>
-              How strong is it?
-            </Text>
-            <View
-              accessibilityLabel={`Craving intensity ${intensity} out of 10`}
-              accessibilityRole='radiogroup'
-              style={styles.intensityRow}
-            >
-              {intensityOptions.map((value) => {
-                const selected = intensity === String(value);
+          <>
+            <SectionHeader title='What is behind this urge?' />
+            <View accessibilityRole='radiogroup' style={styles.chips}>
+              {triggers.map((item) => {
+                const selected = trigger === item.value;
+                const color = selected ? theme.colors.onPrimary : theme.colors.onSurface;
                 return (
                   <TouchableRipple
-                    accessibilityLabel={`${value} out of 10`}
                     accessibilityRole='radio'
                     accessibilityState={{ checked: selected }}
                     borderless
                     // Theme in key: Android ripple hosts don't repaint
                     // colors on theme change until pressed.
-                    key={`${value}-${theme.dark ? 'dark' : 'light'}`}
-                    onPress={() => setIntensity(String(value))}
+                    key={`${item.value}-${theme.dark ? 'dark' : 'light'}`}
+                    onPress={() => {
+                      haptics.select();
+                      setTrigger(item.value);
+                    }}
                     style={[
-                      styles.intensityButton,
+                      styles.chip,
                       {
                         backgroundColor: selected
                           ? theme.colors.primary
@@ -283,13 +321,56 @@ export default function RescuePage() {
                       },
                     ]}
                   >
+                    <View style={styles.chipContent}>
+                      <AppSymbol name={item.icon} size={17} color={color} />
+                      <Text variant='labelLarge' style={{ color }}>
+                        {item.label}
+                      </Text>
+                    </View>
+                  </TouchableRipple>
+                );
+              })}
+            </View>
+
+            <SectionHeader title='How strong is it?' />
+            <View
+              accessibilityLabel={`Craving intensity ${intensity} out of 10`}
+              accessibilityRole='radiogroup'
+              style={styles.intensityRow}
+            >
+              {intensityOptions.map((value) => {
+                const selected = intensity === String(value);
+                const selectedColor =
+                  value >= 8 ? theme.appColors.warning : theme.colors.primary;
+                return (
+                  <TouchableRipple
+                    accessibilityLabel={`${value} out of 10`}
+                    accessibilityRole='radio'
+                    accessibilityState={{ checked: selected }}
+                    borderless
+                    key={`${value}-${theme.dark ? 'dark' : 'light'}`}
+                    onPress={() => {
+                      haptics.select();
+                      setIntensity(String(value));
+                    }}
+                    style={[
+                      styles.intensityButton,
+                      {
+                        backgroundColor: selected
+                          ? selectedColor
+                          : theme.colors.surface,
+                        borderColor: selected
+                          ? selectedColor
+                          : theme.colors.outlineVariant,
+                      },
+                    ]}
+                  >
                     <Text
-                      variant='labelLarge'
+                      variant='titleMedium'
                       style={{
                         color: selected
                           ? theme.colors.onPrimary
                           : theme.colors.onSurface,
-                        fontWeight: '700',
                       }}
                     >
                       {value}
@@ -298,146 +379,218 @@ export default function RescuePage() {
                 );
               })}
             </View>
-            <Surface
-              elevation={0}
+
+            <PremiumCard
               style={[
                 styles.recommendation,
                 { backgroundColor: theme.colors.secondaryContainer },
               ]}
             >
-              <View
-                style={[
-                  styles.recommendationIcon,
-                  { backgroundColor: theme.colors.surface },
-                ]}
-              >
-                <Text variant='titleMedium'>✦</Text>
+              <View style={styles.recommendationRow}>
+                <View
+                  style={[
+                    styles.recommendationIcon,
+                    { backgroundColor: theme.colors.surface },
+                  ]}
+                >
+                  <AppSymbol
+                    name={strategies[strategy].icon}
+                    size={24}
+                    color={theme.colors.primary}
+                  />
+                </View>
+                <View style={styles.flex}>
+                  <Text
+                    variant='bodySmall'
+                    style={{ color: theme.colors.onSurfaceVariant }}
+                  >
+                    Try this instead
+                  </Text>
+                  <Text variant='titleMedium'>{strategies[strategy].title}</Text>
+                  <Text
+                    variant='bodySmall'
+                    style={{ color: theme.colors.onSurfaceVariant }}
+                  >
+                    {strategies[strategy].copy}
+                  </Text>
+                </View>
               </View>
-              <View style={styles.recommendationCopy}>
-                <StatusPill label='Recommended' tone='success' />
-                <Text variant='titleMedium' style={styles.strategy}>
-                  {strategyLabels[strategy]}
-                </Text>
-              </View>
-            </Surface>
-            <SegmentedButtons
-              value={duration}
-              onValueChange={setDuration}
-              buttons={[
+            </PremiumCard>
+
+            <SectionHeader title='Ride it out for' />
+            <Segmented
+              onChange={setDuration}
+              options={[
                 { value: '180', label: '3 minutes' },
                 { value: '300', label: '5 minutes' },
               ]}
-              style={styles.section}
+              value={duration}
             />
             <Button
-              mode='contained'
               contentStyle={styles.button}
+              icon={appSymbolSource('play', { filled: true })}
+              mode='contained'
               onPress={begin}
+              style={styles.primary}
             >
               Begin rescue
             </Button>
-          </PremiumCard>
+          </>
         )}
 
         {step === 'timer' && (
-          <PremiumCard style={styles.card}>
-            <View style={styles.centerContent}>
-              <Animated.View style={breathingStyle}>
-                <ProgressRing
-                  progress={1 - remaining / Number(duration)}
-                  size={210}
-                  strokeWidth={14}
-                  accessibilityLabel={`${remaining} seconds remaining`}
-                >
-                  <Text variant='displayMedium' style={styles.timer}>
-                    {Math.floor(remaining / 60)}:
-                    {String(remaining % 60).padStart(2, '0')}
-                  </Text>
-                  <Text variant='labelLarge'>
-                    {paused ? 'Paused' : strategyLabels[strategy]}
-                  </Text>
-                </ProgressRing>
-              </Animated.View>
-              <Text
+          <View style={styles.centerContent}>
+            <ProgressRing
+              progress={1 - remaining / Number(duration)}
+              size={256}
+              strokeWidth={9}
+              accessibilityLabel={`${remaining} seconds remaining`}
+            >
+              <Animated.View
                 style={[
-                  styles.guidance,
-                  { color: theme.colors.onSurfaceVariant },
+                  styles.orb,
+                  { backgroundColor: theme.colors.primaryContainer },
+                  breathingStyle,
                 ]}
-              >
-                {paused
-                  ? 'Resume when you feel ready.'
-                  : 'Breathe gently. An urge can rise and fall without requiring an action.'}
+              />
+              <Text variant='labelLarge' style={{ color: theme.colors.primary }}>
+                {paused ? 'Paused' : breathingIn ? 'Breathe in' : 'Breathe out'}
               </Text>
-              <View style={styles.timerActions}>
-                <Button
-                  mode='outlined'
-                  icon={appSymbolSource(paused ? 'play' : 'pause', {
-                    filled: true,
-                  })}
-                  onPress={() => setPaused((value) => !value)}
-                  style={styles.timerButton}
-                >
-                  {paused ? 'Resume' : 'Pause'}
-                </Button>
-                <Button
-                  mode='contained'
-                  onPress={() => setStep('outcome')}
-                  style={styles.timerButton}
-                >
-                  {remaining === 0 ? 'Continue' : 'Finish early'}
-                </Button>
-              </View>
+              <Text variant='displayMedium' style={styles.timer}>
+                {Math.floor(remaining / 60)}:
+                {String(remaining % 60).padStart(2, '0')}
+              </Text>
+            </ProgressRing>
+            <Text
+              style={[styles.guidance, { color: theme.colors.onSurfaceVariant }]}
+            >
+              {paused
+                ? 'Resume when you feel ready.'
+                : `${strategies[strategy].title}. ${strategies[strategy].copy}`}
+            </Text>
+            <View style={styles.timerActions}>
+              <Button
+                contentStyle={styles.button}
+                mode='contained-tonal'
+                icon={appSymbolSource(paused ? 'play' : 'pause', {
+                  filled: true,
+                })}
+                onPress={() => setPaused((value) => !value)}
+                style={styles.timerButton}
+              >
+                {paused ? 'Resume' : 'Pause'}
+              </Button>
+              <Button
+                contentStyle={styles.button}
+                mode='contained'
+                onPress={() => setStep('outcome')}
+                style={styles.timerButton}
+              >
+                {remaining === 0 ? 'Continue' : 'Finish early'}
+              </Button>
             </View>
-          </PremiumCard>
+          </View>
         )}
 
         {step === 'outcome' && (
-          <PremiumCard style={styles.card}>
-            <Text variant='titleLarge' style={styles.cardTitle}>
-              What happened next?
-            </Text>
-            <Text style={{ color: theme.colors.onSurfaceVariant }}>
-              Whatever happened, recording it helps your plan learn.
-            </Text>
+          <View style={styles.answers}>
+            {answers.map((item) => (
+              <TouchableRipple
+                accessibilityRole='button'
+                borderless
+                disabled={finishing}
+                key={`${item.value}-${theme.dark ? 'dark' : 'light'}`}
+                onPress={() => void finish(item.value)}
+                style={[styles.answer, { backgroundColor: theme.colors.surface }]}
+              >
+                <View style={styles.answerRow}>
+                  <View style={styles.flex}>
+                    <Text variant='titleMedium'>{item.title}</Text>
+                    <Text
+                      variant='bodySmall'
+                      style={{ color: theme.colors.onSurfaceVariant }}
+                    >
+                      {item.copy}
+                    </Text>
+                  </View>
+                  <AppSymbol
+                    name='chevron-right'
+                    size={20}
+                    color={theme.colors.onSurfaceVariant}
+                  />
+                </View>
+              </TouchableRipple>
+            ))}
             <Button
-              contentStyle={styles.outcome}
-              style={styles.section}
-              mode='contained'
-              onPress={() => finish('resisted')}
-            >
-              I resisted
-            </Button>
-            <Button
-              contentStyle={styles.outcome}
-              mode='outlined'
-              onPress={() => finish('delayed')}
-            >
-              I delayed it
-            </Button>
-            <Button
-              contentStyle={styles.outcome}
+              contentStyle={styles.button}
+              disabled={finishing}
               mode='text'
-              onPress={() => finish('smoked')}
+              onPress={() => void finish('smoked')}
             >
               I smoked
             </Button>
-          </PremiumCard>
+          </View>
         )}
 
         {step === 'complete' && (
-          <PremiumCard style={styles.card}>
-            <View style={styles.centerContent}>
-              <EmptyState
-                icon='leaf-circle-outline'
-                title='Check-in complete'
-                message={message}
-                actionLabel='Done'
-                onAction={reset}
+          <View style={styles.centerContent}>
+            {plant ? (
+              <PlantView
+                size={210}
+                stage={plant.model.stage.id}
+                sway
+                thirsty={plant.model.state === 'thirsty'}
+                waterKey={smoked ? 0 : waterKey}
               />
+            ) : (
+              <View style={styles.plantSpace} />
+            )}
+            <Text variant='headlineSmall' style={styles.centered}>
+              {smoked ? 'Recorded' : 'Urge survived'}
+            </Text>
+            <Text
+              style={[styles.centered, { color: theme.colors.onSurfaceVariant }]}
+            >
+              {message}
+            </Text>
+            {smoked ? null : (
+              <View
+                style={[
+                  styles.gain,
+                  { backgroundColor: theme.colors.secondaryContainer },
+                ]}
+              >
+                <AppSymbol name='flower' size={18} color={theme.appColors.bloom} />
+                <Text variant='labelLarge'>+1 bloom on your plant</Text>
+              </View>
+            )}
+            <View style={styles.timerActions}>
+              <Button
+                contentStyle={styles.button}
+                mode='contained-tonal'
+                onPress={() => {
+                  reset();
+                  router.push('/tree');
+                }}
+                style={styles.timerButton}
+              >
+                My plant
+              </Button>
+              <Button
+                contentStyle={styles.button}
+                mode='contained'
+                onPress={() => {
+                  reset();
+                  router.navigate('/(tabs)/home');
+                }}
+                style={styles.timerButton}
+              >
+                Done
+              </Button>
             </View>
-          </PremiumCard>
+          </View>
         )}
-      </Animated.View>
+      </Appear>
       <Text
         variant='bodySmall'
         style={[styles.disclaimer, { color: theme.colors.onSurfaceVariant }]}
@@ -449,77 +602,89 @@ export default function RescuePage() {
 }
 
 const styles = StyleSheet.create({
-  progressHeading: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 10,
-  },
-  stepTrack: { flexDirection: 'row', gap: 6, marginBottom: 18 },
+  flex: { flex: 1, minWidth: 0 },
+  stepTrack: { flexDirection: 'row', gap: 6 },
   stepBar: { flex: 1, height: 4, borderRadius: 2 },
-  card: { marginTop: 6 },
-  cardTitle: { fontWeight: '700', marginBottom: 6 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 18 },
-  section: { marginTop: 20, marginBottom: 20 },
-  intensityRow: {
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: { borderRadius: 22, borderWidth: 1, minHeight: 44, overflow: 'hidden' },
+  chipContent: {
+    alignItems: 'center',
     flexDirection: 'row',
     gap: 6,
-    marginTop: 10,
-    width: '100%',
+    minHeight: 42,
+    paddingHorizontal: 14,
   },
+  intensityRow: { flexDirection: 'row', gap: 8, width: '100%' },
   intensityButton: {
     alignItems: 'center',
-    borderRadius: 14,
+    borderRadius: 18,
     borderWidth: 1,
     flex: 1,
     justifyContent: 'center',
-    minHeight: 48,
+    minHeight: 56,
     minWidth: 0,
     overflow: 'hidden',
   },
-  recommendation: {
-    alignItems: 'center',
-    borderRadius: 20,
-    flexDirection: 'row',
-    gap: 12,
-    marginTop: 20,
-    padding: 14,
-  },
+  recommendation: { marginTop: 20 },
+  recommendationRow: { alignItems: 'center', flexDirection: 'row', gap: 14 },
   recommendationIcon: {
     alignItems: 'center',
     borderRadius: 16,
-    height: 44,
+    height: 48,
     justifyContent: 'center',
-    width: 44,
+    width: 48,
   },
-  recommendationCopy: { alignItems: 'flex-start', flex: 1, minWidth: 0 },
-  strategy: { fontWeight: '700', marginTop: 6 },
-  button: { minHeight: 52 },
+  button: { minHeight: 56 },
+  primary: { borderRadius: 28, marginTop: 22 },
   centerContent: {
     alignItems: 'center',
     alignSelf: 'stretch',
+    gap: 10,
+    paddingTop: 24,
     width: '100%',
   },
-  timer: { fontWeight: '800', fontVariant: ['tabular-nums'] },
+  centered: { textAlign: 'center' },
+  orb: {
+    borderRadius: 110,
+    bottom: 18,
+    left: 18,
+    position: 'absolute',
+    right: 18,
+    top: 18,
+  },
+  timer: { fontVariant: ['tabular-nums'] },
   guidance: {
     textAlign: 'center',
-    marginVertical: 24,
+    marginVertical: 16,
     lineHeight: 22,
-    maxWidth: 300,
+    maxWidth: 310,
   },
   timerActions: {
-    alignSelf: 'center',
+    alignSelf: 'stretch',
     flexDirection: 'row',
-    gap: 12,
-    justifyContent: 'center',
-    maxWidth: 520,
-    width: '100%',
+    gap: 10,
+    marginTop: 12,
   },
-  timerButton: {
-    flex: 1,
-    maxWidth: 180,
+  timerButton: { borderRadius: 28, flex: 1 },
+  answers: { gap: 8, paddingTop: 20 },
+  answer: { borderRadius: 20, overflow: 'hidden' },
+  answerRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    minHeight: 72,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
   },
-  outcome: { minHeight: 52 },
-  error: { marginBottom: 12 },
+  plantSpace: { height: 210 },
+  gain: {
+    alignItems: 'center',
+    borderRadius: 18,
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 4,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  error: { marginTop: 12 },
   disclaimer: { textAlign: 'center', marginTop: 24 },
 });

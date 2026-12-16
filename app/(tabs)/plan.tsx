@@ -2,6 +2,7 @@ import { getSmokingSettings } from '@/db';
 import { AppSymbol } from '@/components/AppSymbol';
 import DatePickerSheet from '@/components/DatePickerSheet';
 import {
+  BottomSheet,
   EmptyState,
   PremiumCard,
   ProgressRing,
@@ -15,9 +16,12 @@ import {
   getActiveQuitPlan,
   listPlanWeeks,
   setQuitPlanStatus,
+  updatePlanMotivation,
   type PlanWeek,
   type QuitPlan,
 } from '@/services/quitPlanService';
+import type { AppTheme } from '@/theme';
+import { daysBetween, toDayKey } from '@/utils/dayKey';
 import { getEffectivePlanWeek } from '@/utils/quitPlan';
 import { useLiveRefresh } from '@/hooks/useLiveRefresh';
 import { useCallback, useState } from 'react';
@@ -48,6 +52,48 @@ function formatPlanDate(date: Date) {
   });
 }
 
+const NEARBY_WEEKS = 2;
+
+/** One bar per week: past, current and upcoming targets. */
+function StepDownChart({ weeks, current }: { weeks: PlanWeek[]; current: number }) {
+  const theme = useTheme<AppTheme>();
+  const highest = Math.max(1, ...weeks.map((week) => week.targetCigarettesPerDay));
+  return (
+    <View
+      accessible
+      accessibilityLabel={`Daily target steps down from ${weeks[0]?.targetCigarettesPerDay} to ${weeks.at(-1)?.targetCigarettesPerDay} over ${weeks.length} weeks`}
+    >
+      <View style={styles.chart}>
+        {weeks.map((week, index) => (
+          <View
+            key={week.id}
+            style={[
+              styles.chartBar,
+              {
+                backgroundColor:
+                  index === current
+                    ? theme.appColors.warning
+                    : index < current
+                      ? theme.colors.primary
+                      : theme.colors.outlineVariant,
+                height: 5 + (week.targetCigarettesPerDay / highest) * 55,
+              },
+            ]}
+          />
+        ))}
+      </View>
+      <View style={styles.chartLabels}>
+        <Text variant='bodySmall' style={{ color: theme.colors.onSurfaceVariant }}>
+          Week 1 · {weeks[0]?.targetCigarettesPerDay} a day
+        </Text>
+        <Text variant='bodySmall' style={{ color: theme.colors.onSurfaceVariant }}>
+          Week {weeks.length} · {weeks.at(-1)?.targetCigarettesPerDay} a day
+        </Text>
+      </View>
+    </View>
+  );
+}
+
 export default function PlanPage() {
   const theme = useTheme();
   const themeKey = theme.dark ? 'dark' : 'light';
@@ -58,6 +104,9 @@ export default function PlanPage() {
   const [motivation, setMotivation] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [expandedWeek, setExpandedWeek] = useState<number>();
+  const [editingReason, setEditingReason] = useState(false);
+  const [reason, setReason] = useState('');
+  const [showAllWeeks, setShowAllWeeks] = useState(false);
   const [loading, setLoading] = useState(true);
   const [quitDate, setQuitDate] = useState(() => dateFromToday(56));
   const [datePickerVisible, setDatePickerVisible] = useState(false);
@@ -97,6 +146,20 @@ export default function PlanPage() {
     }
     load();
   };
+
+  const saveReason = async () => {
+    if (!plan) return;
+    const result = await updatePlanMotivation(plan.id, reason);
+    setEditingReason(false);
+    if (!result.success) {
+      setErrorMessage('Your reason could not be saved. Please try again.');
+    }
+  };
+
+  const daysToQuit =
+    plan?.mode === 'quit_date' && plan.targetQuitAt
+      ? daysBetween(toDayKey(Date.now()), toDayKey(plan.targetQuitAt))
+      : null;
 
   const effectiveWeek = getEffectivePlanWeek(weeks);
   const currentWeek = effectiveWeek
@@ -280,26 +343,53 @@ export default function PlanPage() {
                     Target: {formatPlanDate(new Date(plan.targetQuitAt))}
                   </Text>
                 ) : null}
-                <StatusPill label={`Week ${Math.max(0, currentWeek) + 1} of ${weeks.length}`} tone='success' />
+                <View style={styles.weekPill}>
+                  <StatusPill label={`Week ${Math.max(0, currentWeek) + 1} of ${weeks.length}`} tone='success' />
+                </View>
               </View>
             </View>
           </PremiumCard>
 
-          {plan.motivation ? (
+          {weeks.length > 1 ? (
             <PremiumCard style={styles.motivation}>
-              <View style={styles.reminder}>
-                <AppSymbol
-                  name='heart-outline'
-                  size={24}
-                  color={theme.colors.primary}
-                />
-                <View style={{ flex: 1 }}>
-                  <Text variant='labelLarge'>Your reason</Text>
-                  <Text variant='bodyLarge'>“{plan.motivation}”</Text>
+              {daysToQuit !== null && daysToQuit >= 0 ? (
+                <View style={styles.countdown}>
+                  <Text variant='displaySmall'>{daysToQuit}</Text>
+                  <Text style={{ color: theme.colors.onSurfaceVariant }}>
+                    {daysToQuit === 1 ? 'day' : 'days'} to quit day
+                  </Text>
                 </View>
-              </View>
+              ) : null}
+              <StepDownChart current={currentWeek} weeks={weeks} />
             </PremiumCard>
           ) : null}
+
+          <PremiumCard style={styles.motivation}>
+            <View style={styles.reminder}>
+              <AppSymbol
+                name='heart-outline'
+                size={24}
+                color={theme.colors.primary}
+              />
+              <View style={{ flex: 1 }}>
+                <Text variant='bodySmall' style={{ color: theme.colors.onSurfaceVariant }}>
+                  Your reason
+                </Text>
+                <Text variant='titleMedium'>
+                  {plan.motivation?.trim() || 'Why do you want to change?'}
+                </Text>
+              </View>
+              <Button
+                compact
+                onPress={() => {
+                  setReason(plan.motivation ?? '');
+                  setEditingReason(true);
+                }}
+              >
+                {plan.motivation?.trim() ? 'Edit' : 'Add'}
+              </Button>
+            </View>
+          </PremiumCard>
 
           <SectionHeader
             title={`${weeks.length}-week journey`}
@@ -310,6 +400,8 @@ export default function PlanPage() {
               const current = index === currentWeek;
               const complete = Boolean(week.completedAt) || index < currentWeek;
               const expanded = expandedWeek === week.id;
+              // Long plans show the weeks around now first.
+              if (!showAllWeeks && Math.abs(index - currentWeek) > NEARBY_WEEKS) return null;
               return (
                 <TouchableRipple
                   key={`${week.id}-${themeKey}`}
@@ -373,6 +465,11 @@ export default function PlanPage() {
               );
             })}
           </View>
+          {weeks.length > NEARBY_WEEKS * 2 + 1 ? (
+            <Button onPress={() => setShowAllWeeks((value) => !value)} style={styles.allWeeks}>
+              {showAllWeeks ? 'Show nearby weeks' : `Show all ${weeks.length} weeks`}
+            </Button>
+          ) : null}
           <Button
             mode='outlined'
             style={styles.pause}
@@ -387,6 +484,30 @@ export default function PlanPage() {
       ) : (
         <EmptyState icon='calendar-heart' title='Preparing your plan' message='Your current plan is loading.' />
       )}
+      <BottomSheet onDismiss={() => setEditingReason(false)} visible={editingReason}>
+        <Text accessibilityRole='header' variant='headlineSmall'>
+          Why are you changing?
+        </Text>
+        <Text style={[styles.reasonCopy, { color: theme.colors.onSurfaceVariant }]}>
+          This shows on Home and here.
+        </Text>
+        <TextInput
+          accessibilityLabel='Your reason'
+          maxLength={140}
+          mode='outlined'
+          multiline
+          onChangeText={setReason}
+          value={reason}
+        />
+        <Button
+          contentStyle={styles.button}
+          mode='contained'
+          onPress={() => void saveReason()}
+          style={styles.reasonSave}
+        >
+          Save
+        </Button>
+      </BottomSheet>
       <DatePickerSheet
         maximumDate={dateFromToday(365)}
         minimumDate={dateFromToday(1)}
@@ -404,6 +525,14 @@ export default function PlanPage() {
 }
 
 const styles = StyleSheet.create({
+  chart: { alignItems: 'flex-end', flexDirection: 'row', gap: 2, height: 62 },
+  chartBar: { borderRadius: 3, flex: 1, maxWidth: 64 },
+  weekPill: { alignSelf: 'flex-start', marginTop: 8 },
+  chartLabels: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 },
+  countdown: { alignItems: 'baseline', flexDirection: 'row', gap: 8, marginBottom: 8 },
+  allWeeks: { marginTop: 8 },
+  reasonCopy: { marginBottom: 14, marginTop: 4 },
+  reasonSave: { borderRadius: 28, marginTop: 14 },
   modeGrid: { flexDirection: 'row', gap: 12 },
   modeGridStacked: { flexDirection: 'column' },
   modeCard: { flex: 1, borderRadius: 20, borderWidth: 1, overflow: 'hidden' },

@@ -2,6 +2,7 @@
 
 import { FlexWidget, SvgWidget, TextWidget } from 'react-native-android-widget';
 import { widgetIconSvg } from './icons';
+import { goodDaysLabel, PlantImage, todayLabel, type WidgetPlant } from './PlantPanel';
 import { ProgressRingWidget } from './ProgressRingWidget';
 import { TriggerGrid } from './TriggerGrid';
 import type { WidgetPalette } from './theme';
@@ -14,6 +15,7 @@ export type MediumWidgetProps = {
   today: number;
   dailyTarget: number;
   streak: number;
+  plant: WidgetPlant | null;
   palette: WidgetPalette;
   view: MediumWidgetView;
 };
@@ -46,8 +48,8 @@ function Card({
   );
 }
 
-// The ring sits inside its own small colored square panel in the reference
-// designs, with the title/streak text outside it on the plain card background
+// The plant (or the ring, when the plant can't be read) sits inside its own small
+// colored square panel, with the title/streak text outside it on the plain card
 // (unlike the large widget, where the panel spans the full row).
 function RingPanel({ palette, children }: { palette: WidgetPalette; children: any }) {
   return (
@@ -63,6 +65,36 @@ function RingPanel({ palette, children }: { palette: WidgetPalette; children: an
     >
       {children}
     </FlexWidget>
+  );
+}
+
+function TodayPanel({
+  today,
+  progress,
+  plant,
+  palette,
+}: {
+  today: number;
+  progress: number;
+  plant: WidgetPlant | null;
+  palette: WidgetPalette;
+}) {
+  return (
+    <RingPanel palette={palette}>
+      {plant ? (
+        <PlantImage plant={plant} palette={palette} size={66} />
+      ) : (
+        <ProgressRingWidget
+          progress={progress}
+          size={48}
+          strokeWidth={5}
+          trackColor={palette.cardSurface}
+          fillColor={palette.primary}
+        >
+          <TextWidget text={String(today)} style={{ fontSize: 16, fontWeight: '800', color: palette.onSurface }} />
+        </ProgressRingWidget>
+      )}
+    </RingPanel>
   );
 }
 
@@ -91,7 +123,14 @@ function SmokedButton({ palette }: { palette: WidgetPalette }) {
   );
 }
 
-export function MediumWidget({ today, dailyTarget, streak, palette, view }: MediumWidgetProps) {
+export function MediumWidget({
+  today,
+  dailyTarget,
+  streak,
+  plant,
+  palette,
+  view,
+}: MediumWidgetProps) {
   const progress = dailyTarget > 0 ? today / dailyTarget : today > 0 ? 1 : 0;
 
   if (view.kind === 'picker') {
@@ -152,17 +191,7 @@ export function MediumWidget({ today, dailyTarget, streak, palette, view }: Medi
           </FlexWidget>
         </FlexWidget>
         <FlexWidget style={{ flexDirection: 'row', alignItems: 'center', width: 'match_parent', marginTop: 10 }}>
-          <RingPanel palette={palette}>
-            <ProgressRingWidget
-              progress={progress}
-              size={48}
-              strokeWidth={5}
-              trackColor={palette.cardSurface}
-              fillColor={palette.primary}
-            >
-              <TextWidget text={String(today)} style={{ fontSize: 16, fontWeight: '800', color: palette.onSurface }} />
-            </ProgressRingWidget>
-          </RingPanel>
+          <TodayPanel today={today} progress={progress} plant={plant} palette={palette} />
           <FlexWidget style={{ flex: 1, marginLeft: 12 }}>
             <TextWidget
               text={streak === 0 ? 'A new streak starts now.' : 'Tomorrow is a fresh chance.'}
@@ -171,7 +200,11 @@ export function MediumWidget({ today, dailyTarget, streak, palette, view }: Medi
               truncate='END'
             />
             <TextWidget
-              text={`${streak} smoke-free day${streak === 1 ? '' : 's'}`}
+              text={
+                plant
+                  ? todayLabel(today, plant.target)
+                  : `${streak} smoke-free day${streak === 1 ? '' : 's'}`
+              }
               style={{ fontSize: 11, fontWeight: '600', color: palette.onSurface, marginTop: 4 }}
               maxLines={1}
               truncate='END'
@@ -186,24 +219,22 @@ export function MediumWidget({ today, dailyTarget, streak, palette, view }: Medi
   return (
     <Card palette={palette} center>
       <FlexWidget style={{ flexDirection: 'row', alignItems: 'center', width: 'match_parent' }}>
-        <RingPanel palette={palette}>
-          <ProgressRingWidget
-            progress={progress}
-            size={48}
-            strokeWidth={5}
-            trackColor={palette.cardSurface}
-            fillColor={palette.primary}
-          >
-            <TextWidget text={String(today)} style={{ fontSize: 16, fontWeight: '800', color: palette.onSurface }} />
-          </ProgressRingWidget>
-        </RingPanel>
+        <TodayPanel today={today} progress={progress} plant={plant} palette={palette} />
         <FlexWidget style={{ flex: 1, marginLeft: 12 }}>
           <TextWidget
-            text='Your daily rhythm'
+            text={plant ? goodDaysLabel(plant.goodDays) : 'Your daily rhythm'}
             style={{ fontSize: 14, fontWeight: '700', color: palette.onSurface }}
             maxLines={1}
             truncate='END'
           />
+          {plant ? (
+            <TextWidget
+              text={todayLabel(today, plant.target)}
+              style={{ fontSize: 12, color: palette.onSurfaceVariant, marginTop: 2 }}
+              maxLines={1}
+              truncate='END'
+            />
+          ) : null}
           <FlexWidget style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}>
             <SvgWidget svg={widgetIconSvg('fire', palette.primary, 14)} style={{ width: 14, height: 14 }} />
             <TextWidget

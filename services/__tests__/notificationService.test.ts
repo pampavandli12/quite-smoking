@@ -32,6 +32,12 @@ describe('restoreDailyCheckIn', () => {
     );
   });
 
+  it('still restores it when only the milestone notification is scheduled', async () => {
+    scheduled.mockResolvedValue([{ identifier: 'plant-milestone' }]);
+    await restoreDailyCheckIn(async () => Notifications);
+    expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ['it is already scheduled', () => scheduled.mockResolvedValue([{ identifier: 'a' }])],
     ['it is turned off', () => preferences.mockResolvedValue({ enabled: 0, dailyCheckInTime: '20:30' })],

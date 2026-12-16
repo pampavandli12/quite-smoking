@@ -26,7 +26,7 @@ The app needs a development build (not Expo Go) because of native modules like `
 
 **Layering:** `app/` screens → `services/` (domain logic, write orchestration) → `db/` (SQL). Screens must not touch the database directly. Tests live next to the code in `__tests__/` folders (`db/`, `services/`, `utils/`, `components/`).
 
-**Startup (`app/_layout.tsx`):** the splash screen stays up until fonts load, `initializeDatabase()` finishes, and `PurchaseService.initialize()` resolves. If the database fails, a retry screen is shown. If purchases fail, the app continues anyway. `app/index.tsx` is the paywall/entry route. It reads `PAYWALL_BYPASS` from `Constants.expoConfig.extra` (env var → `app.config.js` → `extra`), then routes into `setup-smoking` or `(tabs)`.
+**Startup (`app/_layout.tsx`):** the splash screen stays up until fonts load, `initializeDatabase()` finishes, and `PurchaseService.initialize()` resolves. If the database fails, a retry screen is shown. If purchases fail, the app continues anyway. `app/index.tsx` is the paywall/entry route. It reads `PAYWALL_BYPASS` from `Constants.expoConfig.extra` (env var → `app.config.js` → `extra`), then routes: no saved settings goes to `/onboarding` (welcome slides) or, once those have been shown, `/setup-smoking`; everyone else goes to the paywall or `(tabs)`. The bypass skips only the paywall. The slides show once per install: `services/onboardingService.ts` records `onboarding_shown_at` in `app_metadata` as soon as they appear, and a user with saved settings never sees them.
 
 **Database (`db/`):** expo-sqlite (`quitSmoking.db`) with a Drizzle schema in `db/schema.ts`, but most queries are raw SQL. Key points:
 - Every access goes through the wrappers in `db/client.ts` (`dbRunAsync`, `dbGetAllAsync`, `dbTransactionAsync`, …). They serialize all operations through one promise queue. Don't call `expoDb` directly, and use `dbTransactionAsync` for multi-step writes.
@@ -38,9 +38,16 @@ The app needs a development build (not Expo Go) because of native modules like `
 
 **Paywall placements:** the paywall is `app/index.tsx` at `/?paywall=true&placement=…` (`onboarding` after first setup, `recurring`, `feature` for locked-feature taps, `settings`). The recurring paywall shows at most once per local day for non-premium users: on a cold start through `/`, or on resume to Home after 30+ minutes away (`hooks/useRecurringPaywall.ts`). It never shows on Rescue. Scheduling lives in `services/paywallService.ts` and `utils/paywallSchedule.ts`. Free users get `FREE_RESCUE_SESSION_LIMIT` (3) Rescue sessions in total.
 
-**Cross-screen refresh:** after a mutation, services call `emitDataChange(domain)` from `services/dataEvents.ts`, where domain is `history | craving | plan | preferences | report`. Data screens use `hooks/useLiveRefresh.ts`, which reloads on focus, on app resume, and on these events. The home-screen widgets (`widgets/requestRefresh.ts`) redraw on them too. New write paths must emit the matching domain.
+**Plant and celebrations:** `services/plantService.ts` loads everything; the rules are pure functions in `utils/plant.ts` (11 stages, good days) and `utils/milestones.ts`. Key points:
+- A finished day is good when it has logs within the target, or the user confirmed it. A day with no logs and no answer is not counted. Without a plan the target is the usual amount minus one.
+- Good days never go down (`plant_best_good_days` in `app_metadata`). `plant_setup_day` marks the one-time setup that credits an existing streak. Never reset either.
+- Milestone ids are permanent; each is celebrated once. The plant is free for everyone.
+- If the plant can't be read, `HomeSnapshot.plant` is null and Home and the widgets must still work.
+- `utils/treeArt.ts` draws the plant as SVG strings shared by the app and the widgets.
 
-**UI:** react-native-paper MD3. `theme/index.ts` exports `lightTheme`/`darkTheme` (typed `AppTheme`, which adds `appColors`) plus `designTokens` (spacing, radius, motion). Use `useTheme<AppTheme>()`. Shared primitives are in `components/ui.tsx`. Icons go through `components/AppSymbol.tsx`. Motion respects the user's reduced-motion preference (`hooks/useAppMotion.ts`, `utils/motion.ts`).
+**Cross-screen refresh:** after a mutation, services call `emitDataChange(domain)` from `services/dataEvents.ts`, where domain is `history | craving | plan | preferences | report | plant`. Data screens use `hooks/useLiveRefresh.ts`, which reloads on focus, on app resume, and on these events. The home-screen widgets (`widgets/requestRefresh.ts`) redraw on them too. New write paths must emit the matching domain.
+
+**UI:** react-native-paper MD3. `theme/index.ts` exports `lightTheme`/`darkTheme` (typed `AppTheme`, which adds `appColors`) plus `designTokens` (spacing, radius, motion). Use `useTheme<AppTheme>()`. Shared primitives are in `components/ui.tsx`. Icons go through `components/AppSymbol.tsx`. Headings use Plus Jakarta Sans. Fade content in with `Appear` from `components/ui.tsx`, not Reanimated's `entering`/`exiting`: those can leave content invisible when interrupted. Motion respects the user's reduced-motion preference (`hooks/useAppMotion.ts`, `utils/motion.ts`).
 
 ## Change discipline
 

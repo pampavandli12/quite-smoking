@@ -5,6 +5,10 @@ import {
   useFonts,
 } from "@expo-google-fonts/roboto";
 import {
+  PlusJakartaSans_700Bold,
+  PlusJakartaSans_800ExtraBold,
+} from "@expo-google-fonts/plus-jakarta-sans";
+import {
   DarkTheme,
   DefaultTheme,
   ThemeProvider,
@@ -18,6 +22,7 @@ import { Button, PaperProvider, Text } from "react-native-paper";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { AppSymbol, appSymbolSource } from "../components/AppSymbol";
 import { initializeDatabase } from "../db/client";
+import { refreshMilestoneReminder } from "../services/milestoneReminderService";
 import { restoreDailyCheckIn } from "../services/notificationService";
 import PurchaseService from "../services/purchases";
 import { darkTheme, lightTheme } from '@/theme';
@@ -34,11 +39,15 @@ export default function RootLayout() {
     useState<DatabaseStatus>("loading");
   const [purchasesInitialized, setPurchasesInitialized] = useState(false);
 
-  const [fontsLoaded] = useFonts({
+  const [fontsReady, fontError] = useFonts({
     Roboto_400Regular,
     Roboto_500Medium,
     Roboto_700Bold,
+    PlusJakartaSans_700Bold,
+    PlusJakartaSans_800ExtraBold,
   });
+  // A font that fails to load falls back to the system one. It must never block startup.
+  const fontsLoaded = fontsReady || fontError !== null;
 
   const setupDatabase = useCallback(async () => {
     setDatabaseStatus("loading");
@@ -48,7 +57,7 @@ export default function RootLayout() {
 
       if (success) {
         setDatabaseStatus("ready");
-        void restoreDailyCheckIn();
+        void restoreDailyCheckIn().then(refreshMilestoneReminder);
         return;
       }
 
@@ -196,6 +205,7 @@ export default function RootLayout() {
             <Stack.Screen name="index" />
             <Stack.Screen name="(tabs)" />
             <Stack.Screen name="history" />
+            <Stack.Screen name="tree" />
             <Stack.Protected guard={__DEV__}>
               <Stack.Screen
                 name="widget-preview"

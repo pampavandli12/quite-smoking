@@ -17,6 +17,10 @@ import {
   getNotificationPreferences,
 } from '@/services/notificationService';
 import {
+  getCelebrationPreferences,
+  saveCelebrationPreferences,
+} from '@/services/plantService';
+import {
   getUserPreferences,
   saveCurrencyPreference,
   saveUserPreferences,
@@ -101,6 +105,8 @@ export default function SettingsPage() {
   const [currencyCode, setCurrencyCode] = useState<CurrencyCode>(
     detectCurrencyFromDevice(),
   );
+  const [celebrationsEnabled, setCelebrationsEnabled] = useState(true);
+  const [confettiEnabled, setConfettiEnabled] = useState(true);
   const [currencySaving, setCurrencySaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -140,6 +146,36 @@ export default function SettingsPage() {
       });
     }, [load]),
   );
+
+  // Separate from load(), so a problem here can't hide subscription details.
+  const loadCelebrations = useCallback(async () => {
+    try {
+      const celebrations = await getCelebrationPreferences();
+      setCelebrationsEnabled(celebrations.celebrationsEnabled);
+      setConfettiEnabled(celebrations.confettiEnabled);
+    } catch (error) {
+      console.error('Error loading celebration settings:', error);
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadCelebrations();
+    }, [loadCelebrations]),
+  );
+
+  const persistCelebrations = async (celebrations: boolean, confetti: boolean) => {
+    setCelebrationsEnabled(celebrations);
+    setConfettiEnabled(confetti);
+    const result = await saveCelebrationPreferences({
+      celebrationsEnabled: celebrations,
+      confettiEnabled: confetti,
+    });
+    if (!result.success) {
+      Alert.alert('Could not save preference', 'Please try again.');
+      void loadCelebrations();
+    }
+  };
 
   const persistPreferences = async (
     nextMotion: MotionPreference,
@@ -272,6 +308,25 @@ export default function SettingsPage() {
         />
       </PremiumCard>
 
+      <SectionHeader title='Plant and celebrations' />
+      <PremiumCard>
+        <SettingsRow icon='sprout' label='Your plant' value='Growth stages and name' onPress={() => router.push('/tree')} />
+        <Divider />
+        <SettingsRow
+          icon='sparkles'
+          label='Celebrate milestones'
+          value='Plant growth, savings and cravings beaten'
+          trailing={<Switch accessibilityLabel='Celebrate milestones' value={celebrationsEnabled} onValueChange={(value) => persistCelebrations(value, confettiEnabled)} />}
+        />
+        <Divider />
+        <SettingsRow
+          icon='flower'
+          label='Confetti'
+          value='Off automatically with reduced motion'
+          trailing={<Switch accessibilityLabel='Confetti' disabled={!celebrationsEnabled} value={confettiEnabled} onValueChange={(value) => persistCelebrations(celebrationsEnabled, value)} />}
+        />
+      </PremiumCard>
+
       <SectionHeader title='Preferences' />
       <PremiumCard>
         <View style={styles.currency}>
@@ -316,7 +371,7 @@ export default function SettingsPage() {
         <SettingsRow
           icon='bell-outline'
           label='Daily check-in'
-          value={notificationsEnabled ? 'Scheduled for 8:00 PM' : 'Off'}
+          value={notificationsEnabled ? 'Scheduled for 8:00 PM, plus plant milestones' : 'Off'}
           trailing={<Switch value={notificationsEnabled} onValueChange={toggleNotifications} />}
         />
       </PremiumCard>

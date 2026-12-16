@@ -44,9 +44,15 @@ Use this checklist for a release candidate built from a clean checkout.
 - [ ] Confirm startup, settings, logs, triggers, streak, and all stats periods.
 - [ ] Restart the app and confirm data remains unchanged.
 - [ ] Confirm the database recovery screen is not shown.
+- [ ] Confirm an active subscriber is still Premium after the upgrade, online and
+      offline, with no paywall or locked features.
+- [ ] Confirm widgets placed before the upgrade still work and show the plant.
 
 ## User flows
 
+- [ ] Fresh install: the six welcome slides open first, then usual day, cost, paywall, Home.
+- [ ] Closing the app during the slides and reopening goes to setup; the slides do not repeat.
+- [ ] Upgrading with existing settings never shows the slides.
 - [ ] New-user setup validates and saves the existing inputs.
 - [ ] Active subscribers route to Home.
 - [ ] Inactive users see the existing paywall.
@@ -58,6 +64,15 @@ Use this checklist for a release candidate built from a clean checkout.
 - [ ] Rescue logging, history edits, and plan changes refresh Home on focus.
 - [ ] Plan targets advance across simulated week boundaries.
 - [ ] Savings are correct at the start, middle, and end of week/month/year.
+- [ ] Going over the daily target makes the plant thirsty; Undo restores it. Good days
+      never go down.
+- [ ] After three quiet days, Home asks about them once and counts only the answer.
+- [ ] A new stage is celebrated once, and the paywall never opens over it.
+- [ ] Celebration and confetti switches, reduced motion, and 1.5x system text work.
+- [ ] The review request causes no error on the 3, 7 and 30-day stages (Google decides
+      whether it appears).
+- [ ] Small, medium, large and Quick craving widgets can be added, and trigger picker,
+      Undo and light/dark appearance work.
 - [ ] Verify notifications, PDF export, process restart, external links, dark
       mode, symbol rendering, and tab animations.
 

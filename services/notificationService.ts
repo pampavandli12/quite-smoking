@@ -10,7 +10,10 @@ export type NotificationPreferences = {
   planRemindersEnabled: number;
 };
 
-async function loadNotifications() {
+/** The one milestone notification. It must never be mistaken for the daily check-in. */
+export const MILESTONE_NOTIFICATION_ID = 'plant-milestone';
+
+export async function loadNotifications() {
   try {
     return await import('expo-notifications');
   } catch (error) {
@@ -57,7 +60,8 @@ export async function restoreDailyCheckIn(
 
     const Notifications = await load();
     if (!(await Notifications.getPermissionsAsync()).granted) return;
-    if ((await Notifications.getAllScheduledNotificationsAsync()).length > 0) return;
+    const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+    if (scheduled.some((item) => item.identifier !== MILESTONE_NOTIFICATION_ID)) return;
 
     await scheduleDailyCheckIn(Notifications, preferences.dailyCheckInTime);
   } catch (error) {

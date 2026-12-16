@@ -3,6 +3,7 @@ export const WIDGET_NAMES = {
   small: 'SmallStreakWidget',
   medium: 'MediumStreakWidget',
   large: 'LargeStreakWidget',
+  craving: 'QuickCravingWidget',
 } as const;
 
 export type WidgetName = (typeof WIDGET_NAMES)[keyof typeof WIDGET_NAMES];

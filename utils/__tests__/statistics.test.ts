@@ -2,6 +2,7 @@ import {
   createDetailedWeeklyBreakdown,
   getAverage,
   getAverageLabel,
+  getAvoidedBreakdown,
   getComparisonLabel,
   getCurrentPeriodLabel,
   getPercentageChange,
@@ -132,5 +133,31 @@ describe('statistics calculations', () => {
 
     expect(range.start).toEqual(new Date(2025, 0, 1));
     expect(range.end).toEqual(new Date(2025, 11, 31, 23, 59, 59, 999));
+  });
+});
+
+describe('getAvoidedBreakdown', () => {
+  const baseline = { cigarettesPerDay: 10, costPerCigaretteCents: 100 };
+  const today = new Date(2026, 11, 16);
+
+  test.each([
+    ['week', [4, 5, 6, 2, 0, 0, 0]],
+    ['month', [20, 30, 5, 0]],
+    ['year', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]],
+  ] as const)('adds up to the same %s total as getSavings', (period, counts) => {
+    const total = counts.reduce<number>((sum, count) => sum + count, 0);
+    const avoided = getAvoidedBreakdown(baseline, period, [...counts], today);
+
+    expect(avoided).toHaveLength(counts.length);
+    expect(avoided.reduce((sum, count) => sum + count, 0)).toBe(
+      getSavings(baseline, period, total, today).cigarettesSaved,
+    );
+  });
+
+  test('shows nothing for future buckets, days over the baseline, or no baseline', () => {
+    expect(getAvoidedBreakdown(baseline, 'week', [12, 3, 10, 9, 0, 0, 0], today)).toEqual([
+      0, 7, 0, 1, 0, 0, 0,
+    ]);
+    expect(getAvoidedBreakdown(null, 'month', [1, 2, 3, 4], today)).toEqual([0, 0, 0, 0]);
   });
 });

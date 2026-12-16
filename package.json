@@ -15,6 +15,7 @@
     "build:check": "expo export --platform android --output-dir .test-build"
   },
   "dependencies": {
+    "@expo-google-fonts/plus-jakarta-sans": "^0.4.2",
     "@expo-google-fonts/roboto": "^0.4.2",
     "@expo/vector-icons": "^15.0.3",
     "drizzle-orm": "^0.45.1",
@@ -34,6 +35,7 @@
     "expo-splash-screen": "~58.0.15",
     "expo-sqlite": "~58.0.19",
     "expo-status-bar": "~58.0.6",
+    "expo-store-review": "~58.0.3",
     "expo-symbols": "~58.0.5",
     "expo-system-ui": "~58.0.7",
     "expo-web-browser": "~58.1.0",

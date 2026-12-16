@@ -1,6 +1,8 @@
 import { ErrorWidget } from '@/widgets/ErrorWidget';
 import { LargeWidget } from '@/widgets/LargeWidget';
 import { MediumWidget } from '@/widgets/MediumWidget';
+import { toWidgetPlant } from '@/widgets/PlantPanel';
+import { QuickCravingWidget } from '@/widgets/QuickCravingWidget';
 import { SmallWidget } from '@/widgets/SmallWidget';
 import { darkPalette, lightPalette } from '@/widgets/theme';
 import { LOAD_ERROR_VIEW, type WidgetView } from '@/widgets/views';
@@ -25,6 +27,9 @@ const EMPTY_SNAPSHOT: HomeSnapshot = {
   dailyTarget: 0,
   moneySaved: 0,
   currencyCode: 'USD',
+  motivation: null,
+  hasPlan: false,
+  plant: null,
 };
 
 export default function WidgetPreviewScreen() {
@@ -96,6 +101,7 @@ export default function WidgetPreviewScreen() {
               today={snapshot.today}
               dailyTarget={snapshot.dailyTarget}
               streak={snapshot.streak}
+              plant={toWidgetPlant(snapshot)}
               palette={palette}
             />
           )}
@@ -148,6 +154,7 @@ export default function WidgetPreviewScreen() {
                 today={snapshot.today}
                 dailyTarget={snapshot.dailyTarget}
                 streak={snapshot.streak}
+                plant={toWidgetPlant(snapshot)}
                 palette={palette}
                 view={mediumView}
               />
@@ -202,6 +209,7 @@ export default function WidgetPreviewScreen() {
                 today={snapshot.today}
                 dailyTarget={snapshot.dailyTarget}
                 streak={snapshot.streak}
+                plant={toWidgetPlant(snapshot)}
                 moneySaved={snapshot.moneySaved}
                 currencyCode={snapshot.currencyCode}
                 palette={palette}
@@ -209,6 +217,19 @@ export default function WidgetPreviewScreen() {
               />
             )
           }
+        />
+      </View>
+
+      <Text variant='titleMedium' style={styles.sectionTitle}>
+        Quick craving (250×50dp, fixed)
+      </Text>
+      <View style={styles.previewWrap}>
+        <WidgetPreview
+          width={250}
+          height={50}
+          showBorder
+          highlightClickableAreas
+          renderWidget={() => <QuickCravingWidget palette={palette} />}
         />
       </View>
     </ScrollView>

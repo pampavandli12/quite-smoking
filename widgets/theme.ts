@@ -6,6 +6,7 @@ import { darkTheme, lightTheme } from '@/theme';
 // theme/index.ts types colors as plain `string`, but every value is a hex literal
 // at runtime, which is what the widget primitives' `ColorProp` style fields require.
 export type WidgetPalette = {
+  dark: boolean;
   background: ColorProp;
   cardSurface: ColorProp;
   ringTrack: ColorProp;
@@ -22,6 +23,7 @@ export type WidgetPalette = {
 
 function buildPalette(theme: typeof lightTheme): WidgetPalette {
   return {
+    dark: theme.dark,
     background: theme.colors.background as ColorProp,
     cardSurface: theme.colors.surface as ColorProp,
     ringTrack: theme.colors.surfaceVariant as ColorProp,

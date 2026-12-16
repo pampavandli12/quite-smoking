@@ -19,12 +19,12 @@ const TIMESTAMP_MS_SQL = `
   END
 `;
 
-const VALID_TIMESTAMP_SQL = `
+export const VALID_TIMESTAMP_SQL = `
   ${TIMESTAMP_MS_SQL} IS NOT NULL
   AND ${TIMESTAMP_MS_SQL} >= ${MIN_VALID_TIMESTAMP_MS}
 `;
 
-const TIMESTAMP_SECONDS_SQL = `(${TIMESTAMP_MS_SQL}) / 1000`;
+export const TIMESTAMP_SECONDS_SQL = `(${TIMESTAMP_MS_SQL}) / 1000`;
 const LOG_TIMESTAMP_MS_SQL = TIMESTAMP_MS_SQL.replace(/timestamp/g, 'l.timestamp');
 const VALID_LOG_TIMESTAMP_SQL = VALID_TIMESTAMP_SQL.replace(
   /timestamp/g,

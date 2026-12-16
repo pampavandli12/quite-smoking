@@ -4,6 +4,8 @@ import { deleteSmokingLog, initializeDatabase, logSmokingEvent } from '@/db';
 import { emitDataChange } from '@/services/dataEvents';
 import { getHomeSnapshot } from '@/services/homeSnapshotService';
 import { ALL_WIDGET_NAMES, WIDGET_NAMES } from '../constants';
+import { QuickCravingWidget } from '../QuickCravingWidget';
+import { buildWidgetRepresentation } from '../representation';
 import { whenWidgetsRefreshed } from '../requestRefresh';
 import { widgetTaskHandler } from '../widgetTaskHandler';
 
@@ -20,6 +22,9 @@ jest.mock('@/db', () => ({
   deleteSmokingLog: jest.fn(),
 }));
 jest.mock('@/services/homeSnapshotService', () => ({ getHomeSnapshot: jest.fn() }));
+jest.mock('@/services/milestoneReminderService', () => ({
+  whenMilestoneReminderUpdated: jest.fn().mockResolvedValue(undefined),
+}));
 
 // Registered once, when the module loads.
 const mockAddListener = AppState.addEventListener as jest.Mock;
@@ -39,6 +44,7 @@ const snapshotWith = (today: number) => ({
   streak: 0,
   moneySaved: 0,
   currencyCode: 'USD',
+  plant: null,
 });
 
 // Runs the task the way Android does and returns what the tapped widget (id 7) shows.
@@ -176,6 +182,38 @@ describe('widgets', () => {
 
     expect(shown?.view).toMatchObject({ kind: 'error' });
     expect(shown).not.toHaveProperty('today');
+  });
+
+  it('draws the plant, or the old layout when the plant cannot be read', async () => {
+    expect((await runTask('WIDGET_UPDATE'))?.plant).toBeNull();
+
+    snapshot.mockResolvedValue({
+      ...snapshotWith(1),
+      hasPlan: true,
+      plant: {
+        model: {
+          stage: { id: 2 },
+          state: 'healthy',
+          goodDays: 4,
+          goodDaysToNext: 3,
+          nextStage: { name: 'Young plant' },
+        },
+      },
+    });
+    expect((await runTask('WIDGET_UPDATE'))?.plant).toEqual({
+      stage: 2,
+      thirsty: false,
+      goodDays: 4,
+      target: 5,
+      next: '3 more to Young plant',
+    });
+  });
+
+  it('keeps the craving shortcut usable when the numbers cannot be read', () => {
+    const drawn = buildWidgetRepresentation(WIDGET_NAMES.craving, null, {
+      kind: 'default',
+    }) as { light: { type: unknown } };
+    expect(drawn.light.type).toBe(QuickCravingWidget);
   });
 
   it('redraws when the user leaves the app, such as on a new day', async () => {

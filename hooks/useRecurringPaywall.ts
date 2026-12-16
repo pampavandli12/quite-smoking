@@ -1,4 +1,5 @@
 import { shouldShowRecurringPaywall } from '@/services/paywallService';
+import { isHomeMomentVisible } from '@/services/homeMoments';
 import { router, usePathname } from 'expo-router';
 import { useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
@@ -34,7 +35,8 @@ export function useRecurringPaywall() {
       checking = true;
       void shouldShowRecurringPaywall()
         .then((due) => {
-          if (due && pathnameRef.current === '/home') {
+          // Never cover a celebration or check-in; it stays due for the next visit.
+          if (due && pathnameRef.current === '/home' && !isHomeMomentVisible()) {
             router.push('/?paywall=true&placement=recurring');
           }
         })

@@ -35,7 +35,7 @@ import { detectCurrencyFromDevice, type CurrencyCode } from '@/utils/currency';
 import { resolveFeatureAccess } from '@/services/accessService';
 import { router } from 'expo-router';
 import AdvancedInsights from '@/components/AdvancedInsights';
-import { PremiumCard, SkeletonCard } from '@/components/ui';
+import { PremiumCard, ScreenHeader, SkeletonCard } from '@/components/ui';
 
 const fallbackMessages = [
   'Every recorded choice helps you understand your pattern.',
@@ -244,14 +244,10 @@ export default function StatsPage() {
     >
       <Surface style={styles.content} elevation={0}>
         {/* Header */}
-        <Surface style={styles.header} elevation={0}>
-          <Text variant='headlineSmall' style={styles.headerTitle}>
-            Your progress
-          </Text>
-          <Text variant='bodyMedium' style={styles.headerSubtitle}>
-            Patterns and wins from your local data
-          </Text>
-        </Surface>
+        <ScreenHeader
+          title='Your progress'
+          subtitle='Patterns and wins from your local data'
+        />
 
         {initialLoading ? (
           <Surface style={styles.loadingGroup} elevation={0}>

@@ -1,5 +1,6 @@
 import type { WidgetTaskHandler } from 'react-native-android-widget';
 import { initializeDatabase } from '@/db';
+import { whenMilestoneReminderUpdated } from '@/services/milestoneReminderService';
 import { buildWidgetRepresentation } from './representation';
 import { loadWidgetSnapshot, whenWidgetsRefreshed } from './requestRefresh';
 import { handleWidgetClick } from './widgetActions';
@@ -27,4 +28,5 @@ export const widgetTaskHandler: WidgetTaskHandler = async (props) => {
 
   // Android may stop the process once this task ends, so let the other widgets finish.
   await whenWidgetsRefreshed();
+  await whenMilestoneReminderUpdated();
 };

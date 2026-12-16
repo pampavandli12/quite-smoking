@@ -147,3 +147,21 @@ export async function setQuitPlanStatus(
     return { success: false, error };
   }
 }
+
+export async function updatePlanMotivation(
+  id: number,
+  motivation: string,
+): Promise<MutationResult> {
+  try {
+    await dbTransactionAsync((transaction) =>
+      transaction.runAsync(
+        `UPDATE quit_plan SET motivation = ? WHERE id = ?`,
+        [motivation.trim() || null, id],
+      ),
+    );
+    emitDataChange('plan');
+    return { success: true, data: undefined };
+  } catch (error) {
+    return { success: false, error };
+  }
+}

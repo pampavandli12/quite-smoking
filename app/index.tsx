@@ -4,17 +4,16 @@ import {
   appSymbolSource,
   type AppSymbolName,
 } from '@/components/AppSymbol';
-import {
-  PremiumCard,
-  ScreenHeader,
-  SectionHeader,
-} from '@/components/ui';
-import { getSmokingSettings, getWeeklyBreakdown } from '@/db/queries';
+import { PlantView } from '@/components/PlantView';
+import { Appear, PremiumCard } from '@/components/ui';
+import { getSmokingSettings } from '@/db/queries';
+import { hasSeenOnboarding } from '@/services/onboardingService';
 import {
   isPaywallBypassed,
   recordPaywallShown,
   shouldShowRecurringPaywall,
 } from '@/services/paywallService';
+import { getPlantName } from '@/services/plantService';
 import { getUserPreferences } from '@/services/preferencesService';
 import PurchaseService, {
   hasActivePremiumEntitlement,
@@ -30,7 +29,9 @@ import {
   parsePaywallPlacement,
   type PaywallPlacement,
 } from '@/utils/paywallSchedule';
+import { SHOWCASE_PLANT_STAGE } from '@/utils/plant';
 import { isUserCancelledPurchaseError } from '@/utils/purchaseErrors';
+import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import {
@@ -44,7 +45,6 @@ import {
 } from 'react-native';
 import {
   Button,
-  Divider,
   IconButton,
   Surface,
   Text,
@@ -63,23 +63,18 @@ const PREMIUM_FEATURES: {
 }[] = [
   {
     icon: 'lifebuoy',
-    title: 'Unlimited craving Rescue',
-    description: 'Guided three- or five-minute support whenever an urge appears.',
+    title: 'Unlimited Craving Rescue',
+    description: 'Guided breathing whenever an urge hits',
   },
   {
-    icon: 'chart-timeline-variant',
-    title: 'Month and year Progress',
-    description: 'Explore longer-term trends with responsive interactive charts.',
+    icon: 'stats',
+    title: 'Month & year progress',
+    description: 'See your patterns over the long run',
   },
   {
-    icon: 'lightbulb-on-outline',
-    title: 'Advanced pattern insights',
-    description: 'See peak smoking hours and which coping strategies help most.',
-  },
-  {
-    icon: 'file-chart-outline',
+    icon: 'file-document-outline',
     title: 'Weekly PDF reports',
-    description: 'Create private progress summaries entirely on your device.',
+    description: 'Private summaries, made on your phone',
   },
 ];
 
@@ -98,6 +93,7 @@ function isPackageType(item: PurchasesPackage, type: string) {
   return String(item.packageType).toLowerCase() === type;
 }
 
+/** "month" or "3 months", to follow "every". */
 function periodLabel(period: string | null) {
   if (!period) return '';
   const match = /^P(\d+)([DWMY])$/.exec(period);
@@ -110,7 +106,8 @@ function periodLabel(period: string | null) {
     Y: ['year', 'years'],
   };
   const name = names[match[2]];
-  return name ? `${amount} ${amount === 1 ? name[0] : name[1]}` : '';
+  if (!name) return '';
+  return amount === 1 ? name[0] : `${amount} ${name[1]}`;
 }
 
 export default function SubscriptionPage() {
@@ -126,7 +123,7 @@ export default function SubscriptionPage() {
   const [packages, setPackages] = useState<PurchasesPackage[]>([]);
   const [subscriptionPackage, setSubscriptionPackage] =
     useState<PurchasesPackage | null>(null);
-  const [weeklyTotal, setWeeklyTotal] = useState(0);
+  const [plantName, setPlantName] = useState<string | null>(null);
   const [purchaseUnavailableReason, setPurchaseUnavailableReason] = useState('');
   const [placement, setPlacement] = useState<PaywallPlacement>(
     parsePaywallPlacement(placementParam),
@@ -192,14 +189,17 @@ export default function SubscriptionPage() {
 
   useEffect(() => {
     void (async () => {
-      if (PAYWALL_BYPASS) {
-        router.replace('/(tabs)/home');
-        return;
-      }
       try {
         const settings = await getSmokingSettings();
         if (!settings) {
-          router.replace('/setup-smoking');
+          // A new install: the welcome slides once, then setup.
+          router.replace(
+            (await hasSeenOnboarding()) ? '/setup-smoking' : '/onboarding',
+          );
+          return;
+        }
+        if (PAYWALL_BYPASS) {
+          router.replace('/(tabs)/home');
           return;
         }
         let activePlacement = parsePaywallPlacement(placementParam);
@@ -228,10 +228,13 @@ export default function SubscriptionPage() {
             );
           }
         }
-        const weekly = await getWeeklyBreakdown();
-        setWeeklyTotal(weekly.reduce((sum, value) => sum + value, 0));
+        setPlantName(await getPlantName());
       } catch (error) {
         console.error('Error preparing Premium screen:', error);
+        if (PAYWALL_BYPASS) {
+          router.replace('/(tabs)/home');
+          return;
+        }
       }
       void checkSubscription();
       void loadOfferings();
@@ -368,50 +371,102 @@ export default function SubscriptionPage() {
         selectedPeriod ? ` every ${selectedPeriod}` : ''
       }`
     : '';
-  const heroTitle =
-    placement === 'onboarding'
-      ? 'Your plan is ready. Want extra support?'
-      : placement === 'recurring'
-        ? 'Welcome back'
-        : 'More support when you need it most';
-  const heroCopy =
+  const subtitle =
     placement === 'onboarding' && onboardingCostLine
       ? onboardingCostLine
-      : 'Go beyond tracking with unlimited Rescue, deeper patterns, and private progress reports.';
+      : 'Extra support for the hard moments, and deeper insight into your progress.';
+
+  const planDetails = (item: PurchasesPackage) => {
+    const period = periodLabel(item.product.subscriptionPeriod);
+    const trial = getFreeTrialLabel(item.product);
+    const isYearly = isPackageType(item, 'annual');
+    const savings = isYearly
+      ? getYearlySavingsPercent(item.product.price, monthlyPackage?.product.price)
+      : null;
+    return (
+      <>
+        <View style={styles.planCopy}>
+          <Text variant='titleMedium'>{packageLabel(item)}</Text>
+          {isYearly && packages.length > 1 ? (
+            <Text
+              variant='labelMedium'
+              style={[styles.bold, { color: theme.colors.primary }]}
+            >
+              {savings ? `Best value · Save ${savings}%` : 'Best value'}
+            </Text>
+          ) : null}
+          {trial ? (
+            <Text
+              variant='labelMedium'
+              style={[styles.bold, { color: theme.colors.primary }]}
+            >
+              {trial} free trial
+            </Text>
+          ) : null}
+          {period ? (
+            <Text
+              variant='bodySmall'
+              style={{ color: theme.colors.onSurfaceVariant }}
+            >
+              Billed every {period}
+            </Text>
+          ) : null}
+        </View>
+        <View style={styles.planPrice}>
+          <Text variant='titleLarge' style={styles.price}>
+            {item.product.priceString}
+          </Text>
+          {isYearly && item.product.pricePerMonthString ? (
+            <Text
+              variant='bodySmall'
+              style={{ color: theme.colors.onSurfaceVariant }}
+            >
+              {item.product.pricePerMonthString} / month
+            </Text>
+          ) : period ? (
+            <Text
+              variant='bodySmall'
+              style={{ color: theme.colors.onSurfaceVariant }}
+            >
+              per {period}
+            </Text>
+          ) : null}
+        </View>
+      </>
+    );
+  };
 
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      <ScrollView
-        style={styles.container}
-        contentContainerStyle={[
-          styles.content,
-          {
-            paddingBottom: 24,
-            paddingTop: insets.top + 8,
-          },
-        ]}
-      >
-        <ScreenHeader
-          action={
-            <IconButton
-              accessibilityLabel='Close Premium screen'
-              icon={appSymbolSource('close')}
-              mode='contained-tonal'
-              onPress={dismissPaywall}
-            />
-          }
-          subtitle='Deeper support, whenever you need it.'
-          title='Quit Smoking'
-        />
-
-        <PremiumCard
-          style={[
-            styles.hero,
-            {
-              backgroundColor: theme.colors.primaryContainer,
-            },
-          ]}
+      <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+        <LinearGradient
+          colors={[theme.appColors.plantTop, theme.colors.background]}
+          style={[styles.hero, { paddingTop: insets.top + 12 }]}
         >
+          <View
+            style={[
+              styles.halo,
+              {
+                backgroundColor: theme.dark
+                  ? 'rgba(255, 255, 255, 0.05)'
+                  : 'rgba(255, 255, 255, 0.55)',
+              },
+            ]}
+          >
+            <PlantView size={184} stage={SHOWCASE_PLANT_STAGE} sway />
+          </View>
+          <IconButton
+            accessibilityLabel='Close Premium screen'
+            containerColor={theme.colors.elevation.level1}
+            icon={appSymbolSource('close')}
+            iconColor={theme.colors.onSurface}
+            onPress={dismissPaywall}
+            size={22}
+            style={[styles.close, { top: insets.top + 4 }]}
+          />
+        </LinearGradient>
+
+        <Appear>
           <View
             style={[
               styles.premiumBadge,
@@ -425,119 +480,89 @@ export default function SubscriptionPage() {
             />
             <Text
               variant='labelMedium'
-              style={{ color: theme.appColors.premium, fontWeight: '700' }}
+              style={[styles.bold, { color: theme.appColors.premium }]}
             >
               QUIT SMOKING PREMIUM
             </Text>
           </View>
-          <Text variant='headlineMedium' style={styles.heroTitle}>
-            {heroTitle}
+          <Text
+            accessibilityRole='header'
+            variant='headlineMedium'
+            style={styles.title}
+          >
+            Give {plantName ?? 'your plant'} everything it needs to grow
           </Text>
           <Text
             variant='bodyLarge'
-            style={[styles.heroCopy, { color: theme.colors.onPrimaryContainer }]}
+            style={[styles.subtitle, { color: theme.colors.onSurfaceVariant }]}
           >
-            {heroCopy}
+            {subtitle}
           </Text>
-          {weeklyTotal > 0 && (
-            <Surface
-              elevation={0}
-              style={[
-                styles.preview,
-                { backgroundColor: theme.colors.surface },
-              ]}
-            >
+
+          <PremiumCard>
+            <View style={styles.features}>
+              {PREMIUM_FEATURES.map((feature) => (
+                <View accessible key={feature.title} style={styles.featureRow}>
+                  <View
+                    style={[
+                      styles.featureIcon,
+                      { backgroundColor: theme.colors.primaryContainer },
+                    ]}
+                  >
+                    <AppSymbol
+                      name={feature.icon}
+                      size={21}
+                      color={theme.colors.primary}
+                    />
+                  </View>
+                  <View style={styles.featureCopy}>
+                    <Text variant='titleMedium'>{feature.title}</Text>
+                    <Text
+                      variant='bodySmall'
+                      style={{ color: theme.colors.onSurfaceVariant }}
+                    >
+                      {feature.description}
+                    </Text>
+                  </View>
+                </View>
+              ))}
+            </View>
+          </PremiumCard>
+
+          <View style={styles.plans}>
+            {offeringsLoading ? (
               <View
                 style={[
-                  styles.previewIcon,
-                  { backgroundColor: theme.colors.secondaryContainer },
+                  styles.planCard,
+                  styles.planContent,
+                  {
+                    backgroundColor: theme.colors.elevation.level1,
+                    borderColor: theme.colors.outlineVariant,
+                  },
                 ]}
               >
-                <AppSymbol
-                  name='chart-timeline-variant'
-                  size={22}
-                  color={theme.colors.secondary}
-                />
+                <ActivityIndicator color={theme.colors.primary} />
+                <Text style={{ color: theme.colors.onSurfaceVariant }}>
+                  Loading store options…
+                </Text>
               </View>
-              <Text style={[styles.previewCopy, { color: theme.colors.onSurfaceVariant }]}>
-                You recorded <Text style={styles.previewStrong}>{weeklyTotal}</Text>{' '}
-                {weeklyTotal === 1 ? 'moment' : 'moments'} this week. Premium helps turn them into deeper patterns.
-              </Text>
-            </Surface>
-          )}
-        </PremiumCard>
-
-        <SectionHeader
-          title='What Premium unlocks'
-          subtitle='Free tracking, planning, and weekly basics remain available.'
-        />
-        <PremiumCard>
-          {PREMIUM_FEATURES.map((feature, index) => (
-            <View key={feature.title}>
-              {index > 0 && <Divider />}
-              <View style={styles.featureRow}>
-                <View
-                  style={[
-                    styles.featureIcon,
-                    { backgroundColor: theme.appColors.premiumContainer },
-                  ]}
-                >
-                  <AppSymbol
-                    name={feature.icon}
-                    size={22}
-                    color={theme.appColors.premium}
-                  />
-                </View>
-                <View style={styles.featureCopy}>
-                  <Text variant='titleSmall' style={styles.featureTitle}>
-                    {feature.title}
-                  </Text>
-                  <Text
-                    variant='bodySmall'
-                    style={{
-                      color: theme.colors.onSurfaceVariant,
-                      lineHeight: 19,
-                    }}
-                  >
-                    {feature.description}
-                  </Text>
-                </View>
+            ) : packages.length === 1 ? (
+              <View
+                accessible
+                style={[
+                  styles.planCard,
+                  styles.planContent,
+                  {
+                    backgroundColor: theme.colors.secondaryContainer,
+                    borderColor: theme.colors.primary,
+                  },
+                ]}
+              >
+                {planDetails(packages[0])}
               </View>
-            </View>
-          ))}
-        </PremiumCard>
-
-        <View style={styles.chooseSection}>
-          <SectionHeader
-            title='Choose your Premium access'
-            subtitle='Store pricing and renewal terms are shown exactly as provided.'
-          />
-          {offeringsLoading ? (
-            <Surface
-              elevation={0}
-              style={[
-                styles.offeringsLoading,
-                { backgroundColor: theme.colors.elevation.level1 },
-              ]}
-            >
-              <ActivityIndicator color={theme.colors.primary} />
-              <Text style={{ color: theme.colors.onSurfaceVariant }}>
-                Loading store options…
-              </Text>
-            </Surface>
-          ) : packages.length > 0 ? (
-            <View style={styles.packages}>
-              {packages.map((item) => {
+            ) : packages.length > 1 ? (
+              packages.map((item) => {
                 const selected = subscriptionPackage?.identifier === item.identifier;
-                const period = periodLabel(item.product.subscriptionPeriod);
-                const isYearly = isPackageType(item, 'annual');
-                const savings = isYearly
-                  ? getYearlySavingsPercent(
-                      item.product.price,
-                      monthlyPackage?.product.price,
-                    )
-                  : null;
-                const itemTrial = getFreeTrialLabel(item.product);
                 return (
                   <TouchableRipple
                     accessibilityRole='radio'
@@ -548,10 +573,10 @@ export default function SubscriptionPage() {
                     key={`${item.identifier}-${theme.dark ? 'dark' : 'light'}`}
                     onPress={() => setSubscriptionPackage(item)}
                     style={[
-                      styles.packageCard,
+                      styles.planCard,
                       {
                         backgroundColor: selected
-                          ? theme.colors.primaryContainer
+                          ? theme.colors.secondaryContainer
                           : theme.colors.elevation.level1,
                         borderColor: selected
                           ? theme.colors.primary
@@ -559,213 +584,96 @@ export default function SubscriptionPage() {
                       },
                     ]}
                   >
-                    <View style={styles.packageContent}>
+                    <View style={styles.planContent}>
                       <View
                         style={[
-                          styles.radioOuter,
+                          styles.radio,
                           {
                             borderColor: selected
                               ? theme.colors.primary
                               : theme.colors.outline,
+                            borderWidth: selected ? 7 : 2,
                           },
                         ]}
-                      >
-                        {selected && (
-                          <View
-                            style={[
-                              styles.radioInner,
-                              { backgroundColor: theme.colors.primary },
-                            ]}
-                          />
-                        )}
-                      </View>
-                      <View style={styles.packageCopy}>
-                        <View style={styles.packageTitleRow}>
-                          <Text variant='titleMedium' style={styles.packageTitle}>
-                            {packageLabel(item)}
-                          </Text>
-                          {isYearly && packages.length > 1 && (
-                            <View
-                              style={[
-                                styles.bestValue,
-                                { backgroundColor: theme.appColors.premiumContainer },
-                              ]}
-                            >
-                              <Text
-                                variant='labelSmall'
-                                style={{ color: theme.appColors.premium, fontWeight: '800' }}
-                              >
-                                {savings ? `BEST VALUE · SAVE ${savings}%` : 'BEST VALUE'}
-                              </Text>
-                            </View>
-                          )}
-                        </View>
-                        {!!itemTrial && (
-                          <Text
-                            variant='bodySmall'
-                            style={{ color: theme.colors.primary, fontWeight: '700' }}
-                          >
-                            {itemTrial} free trial
-                          </Text>
-                        )}
-                        {!!period && (
-                          <Text
-                            variant='bodySmall'
-                            style={{ color: theme.colors.onSurfaceVariant }}
-                          >
-                            Billed every {period}
-                          </Text>
-                        )}
-                      </View>
-                      <View style={styles.packagePriceColumn}>
-                        <Text variant='titleLarge' style={styles.packagePrice}>
-                          {item.product.priceString}
-                        </Text>
-                        {isYearly && !!item.product.pricePerMonthString && (
-                          <Text
-                            variant='bodySmall'
-                            style={{ color: theme.colors.onSurfaceVariant }}
-                          >
-                            {item.product.pricePerMonthString}/month
-                          </Text>
-                        )}
-                      </View>
+                      />
+                      {planDetails(item)}
                     </View>
                   </TouchableRipple>
                 );
-              })}
-            </View>
-          ) : (
-            <Surface
-              elevation={0}
-              style={[
-                styles.offeringsUnavailable,
-                {
-                  backgroundColor: theme.colors.elevation.level1,
-                  borderColor: theme.colors.outlineVariant,
-                },
-              ]}
-            >
-              <AppSymbol
-                name='store-alert-outline'
-                size={24}
-                color={theme.colors.onSurfaceVariant}
-              />
-              <View style={styles.unavailableCopy}>
-                <Text variant='titleSmall'>Store options are unavailable</Text>
-                <Text
-                  variant='bodySmall'
-                  style={{ color: theme.colors.onSurfaceVariant }}
-                >
-                  {purchaseUnavailableReason ||
-                    'You can continue using the free app and try again later.'}
-                </Text>
+              })
+            ) : (
+              <View
+                style={[
+                  styles.planCard,
+                  styles.planContent,
+                  {
+                    backgroundColor: theme.colors.elevation.level1,
+                    borderColor: theme.colors.outlineVariant,
+                  },
+                ]}
+              >
+                <AppSymbol
+                  name='store-alert-outline'
+                  size={24}
+                  color={theme.colors.onSurfaceVariant}
+                />
+                <View style={styles.planCopy}>
+                  <Text variant='titleSmall'>Store options are unavailable</Text>
+                  <Text
+                    variant='bodySmall'
+                    style={{ color: theme.colors.onSurfaceVariant }}
+                  >
+                    {purchaseUnavailableReason ||
+                      'You can continue using the free app and try again later.'}
+                  </Text>
+                </View>
+                <Button compact onPress={loadOfferings}>
+                  Retry
+                </Button>
               </View>
-              <Button compact onPress={loadOfferings}>
-                Retry
-              </Button>
-            </Surface>
-          )}
-        </View>
+            )}
+          </View>
 
-        {subscriptionPackage && (
-          <Surface
-            elevation={0}
+          <View
             style={[
-              styles.priceSummary,
+              styles.privacy,
               {
                 backgroundColor: theme.colors.elevation.level1,
                 borderColor: theme.colors.outlineVariant,
               },
             ]}
           >
-            <Text
-              variant='labelLarge'
-              style={{ color: theme.colors.onSurfaceVariant }}
-            >
-              {packageLabel(subscriptionPackage)} Premium
-            </Text>
-            <Text variant='displaySmall' style={styles.price}>
-              {subscriptionPackage.product.priceString}
-            </Text>
-            {!!selectedPeriod && (
-              <Text style={{ color: theme.colors.onSurfaceVariant }}>
-                Renews every {selectedPeriod} unless cancelled.
-              </Text>
-            )}
-            {intro && (
-              <Text
-                variant='bodySmall'
-                style={[styles.intro, { color: theme.appColors.premium }]}
-              >
-                Store introductory offer: {intro.priceString} for {intro.cycles}{' '}
-                {intro.cycles === 1 ? 'period' : 'periods'}, if eligible.
-              </Text>
-            )}
+            <AppSymbol
+              name='shield-check-outline'
+              size={20}
+              color={theme.colors.primary}
+            />
             <Text
               variant='bodySmall'
-              style={[styles.storeCopy, { color: theme.colors.onSurfaceVariant }]}
+              style={[styles.privacyCopy, { color: theme.colors.onSurfaceVariant }]}
             >
-              Eligibility, exact renewal terms, and confirmation are shown by your app store before purchase.
+              Your history stays on this phone. {STORE_NAME === 'Google Play' ? STORE_NAME : 'The App Store'} and
+              RevenueCat only process your purchase.
             </Text>
-          </Surface>
-        )}
-
-        <PremiumCard style={styles.privacyCard}>
-          <View style={styles.privacyRow}>
-            <View
-              style={[
-                styles.privacyIcon,
-                { backgroundColor: theme.colors.primaryContainer },
-              ]}
-            >
-              <AppSymbol
-                name='shield-lock-outline'
-                size={23}
-                color={theme.colors.primary}
-              />
-            </View>
-            <View style={styles.privacyCopy}>
-              <Text variant='titleSmall' style={styles.featureTitle}>
-                Private by design
-              </Text>
-              <Text
-                variant='bodySmall'
-                style={{ color: theme.colors.onSurfaceVariant, lineHeight: 19 }}
-              >
-                Your history, Rescue sessions, plans, and reports stay on this
-                device unless you choose to export them. Google Play and
-                RevenueCat process purchase history when you subscribe.
-              </Text>
-            </View>
           </View>
-        </PremiumCard>
 
-        <Button
-          disabled={loading}
-          mode='text'
-          onPress={handleRestore}
-          style={styles.restore}
-        >
-          Restore purchases
-        </Button>
-
-        <View style={styles.legalLinks}>
-          <Button compact mode='text' onPress={() => openUrl(URL_LINKS.terms)}>
-            Terms
-          </Button>
-          <Text style={{ color: theme.colors.onSurfaceVariant }}>·</Text>
-          <Button compact mode='text' onPress={() => openUrl(URL_LINKS.privacy)}>
-            Privacy
-          </Button>
-        </View>
-        <Text
-          variant='bodySmall'
-          style={[styles.legal, { color: theme.colors.onSurfaceVariant }]}
-        >
-          Your subscription is managed by your app store. Free tracking and planning remain available without a purchase.
-        </Text>
+          <View style={styles.links}>
+            <Button compact disabled={loading} mode='text' onPress={handleRestore}>
+              Restore purchases
+            </Button>
+            <Text style={{ color: theme.colors.onSurfaceVariant }}>·</Text>
+            <Button compact mode='text' onPress={() => openUrl(URL_LINKS.terms)}>
+              Terms
+            </Button>
+            <Text style={{ color: theme.colors.onSurfaceVariant }}>·</Text>
+            <Button compact mode='text' onPress={() => openUrl(URL_LINKS.privacy)}>
+              Privacy
+            </Button>
+          </View>
+        </Appear>
       </ScrollView>
+
+      {/* Pinned, so the price and both choices are always on screen. */}
       <Surface
         elevation={2}
         style={[
@@ -777,16 +685,6 @@ export default function SubscriptionPage() {
           },
         ]}
       >
-        {!!priceTerms && (
-          <Text
-            variant='bodySmall'
-            style={[styles.ctaTerms, { color: theme.colors.onSurfaceVariant }]}
-          >
-            {trialLabel
-              ? `${trialLabel} free trial, then ${priceTerms}. Cancel anytime in ${STORE_NAME}.`
-              : `${priceTerms}. Cancel anytime in ${STORE_NAME}.`}
-          </Text>
-        )}
         <Button
           contentStyle={styles.primaryContent}
           disabled={loading || !subscriptionPackage}
@@ -801,6 +699,20 @@ export default function SubscriptionPage() {
               ? `Start ${trialLabel} free trial`
               : 'Continue with Premium'}
         </Button>
+        {priceTerms ? (
+          <Text
+            variant='bodySmall'
+            style={[styles.terms, { color: theme.colors.onSurfaceVariant }]}
+          >
+            {trialLabel ? `${trialLabel} free trial, then ` : ''}
+            {priceTerms}. Cancel anytime in {STORE_NAME}.
+            {intro && !trialLabel
+              ? ` Introductory offer: ${intro.priceString} for ${intro.cycles} ${
+                  intro.cycles === 1 ? 'period' : 'periods'
+                }, if eligible.`
+              : ''}
+          </Text>
+        ) : null}
         <Button disabled={loading} mode='text' onPress={dismissPaywall}>
           Not now — continue with free
         </Button>
@@ -811,168 +723,86 @@ export default function SubscriptionPage() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  content: { paddingHorizontal: 20 },
-  hero: {
-    overflow: 'hidden',
-  },
-  premiumBadge: {
-    alignSelf: 'flex-start',
+  content: { paddingBottom: 20, paddingHorizontal: 20 },
+  // Full width, behind the status bar.
+  hero: { alignItems: 'center', marginHorizontal: -20 },
+  halo: {
     alignItems: 'center',
+    borderRadius: 120,
+    height: 240,
+    justifyContent: 'center',
+    width: 240,
+  },
+  close: { margin: 0, position: 'absolute', right: 16 },
+  premiumBadge: {
+    alignItems: 'center',
+    alignSelf: 'center',
     borderRadius: 999,
     flexDirection: 'row',
     gap: 7,
+    marginTop: -10,
     paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingVertical: 6,
   },
-  heroTitle: {
-    fontWeight: '800',
-    letterSpacing: -0.4,
-    marginTop: 16,
+  bold: { fontWeight: '700' },
+  title: { marginTop: 14, textAlign: 'center' },
+  subtitle: {
+    marginBottom: 20,
+    marginTop: 8,
+    paddingHorizontal: 8,
+    textAlign: 'center',
   },
-  heroCopy: {
-    lineHeight: 24,
-    marginTop: 9,
-  },
-  preview: {
+  features: { gap: 18 },
+  featureRow: { alignItems: 'center', flexDirection: 'row', gap: 14 },
+  featureIcon: {
     alignItems: 'center',
-    borderRadius: 18,
-    flexDirection: 'row',
-    gap: 11,
-    marginTop: 18,
-    padding: 13,
-    width: '100%',
-  },
-  previewIcon: {
-    alignItems: 'center',
-    borderRadius: 14,
+    borderRadius: 21,
     height: 42,
     justifyContent: 'center',
     width: 42,
   },
-  previewCopy: { flex: 1, lineHeight: 20 },
-  previewStrong: { fontWeight: '800' },
-  featureRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: 13,
-    minHeight: 78,
-    paddingVertical: 11,
-  },
-  featureIcon: {
-    alignItems: 'center',
-    borderRadius: 15,
-    height: 44,
-    justifyContent: 'center',
-    width: 44,
-  },
-  featureCopy: { flex: 1, minWidth: 0 },
-  featureTitle: { fontWeight: '700', marginBottom: 3 },
-  chooseSection: { marginTop: 0 },
-  packages: { gap: 10, marginTop: 14 },
-  packageCard: {
-    borderRadius: 18,
-    borderWidth: 1,
-    overflow: 'hidden',
-  },
-  packageContent: {
+  featureCopy: { flex: 1, gap: 1, minWidth: 0 },
+  plans: { gap: 10, marginTop: 14 },
+  planCard: { borderRadius: 20, borderWidth: 1.5, overflow: 'hidden' },
+  planContent: {
     alignItems: 'center',
     flexDirection: 'row',
     gap: 12,
-    minHeight: 76,
+    minHeight: 72,
+    paddingHorizontal: 16,
+    paddingVertical: 13,
+  },
+  planCopy: { flex: 1, gap: 1, minWidth: 0 },
+  planPrice: { alignItems: 'flex-end' },
+  price: { fontVariant: ['tabular-nums'] },
+  radio: { borderRadius: 11, height: 22, width: 22 },
+  privacy: {
+    alignItems: 'center',
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 14,
     padding: 14,
   },
-  radioOuter: {
-    alignItems: 'center',
-    borderRadius: 10,
-    borderWidth: 2,
-    height: 20,
-    justifyContent: 'center',
-    width: 20,
-  },
-  radioInner: { borderRadius: 5, height: 10, width: 10 },
-  packageCopy: { flex: 1, minWidth: 0 },
-  packageTitle: { fontWeight: '700' },
-  packageTitleRow: {
+  privacyCopy: { flex: 1 },
+  links: {
     alignItems: 'center',
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
-  },
-  bestValue: {
-    borderRadius: 999,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-  packagePriceColumn: { alignItems: 'flex-end' },
-  packagePrice: {
-    fontVariant: ['tabular-nums'],
-    fontWeight: '800',
-  },
-  offeringsLoading: {
-    alignItems: 'center',
-    borderRadius: 18,
-    flexDirection: 'row',
-    gap: 12,
-    marginTop: 14,
-    padding: 18,
-  },
-  offeringsUnavailable: {
-    alignItems: 'center',
-    borderRadius: 18,
-    borderWidth: StyleSheet.hairlineWidth,
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 14,
-    padding: 14,
-  },
-  unavailableCopy: { flex: 1, minWidth: 0 },
-  priceSummary: {
-    alignItems: 'center',
-    borderRadius: 22,
-    borderWidth: StyleSheet.hairlineWidth,
-    marginTop: 16,
-    padding: 18,
-  },
-  price: {
-    fontVariant: ['tabular-nums'],
-    fontWeight: '800',
-    marginVertical: 4,
-  },
-  intro: { fontWeight: '700', marginTop: 9, textAlign: 'center' },
-  storeCopy: { lineHeight: 18, marginTop: 8, textAlign: 'center' },
-  privacyCard: { marginTop: 16 },
-  privacyRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: 12,
-  },
-  privacyIcon: {
-    alignItems: 'center',
-    borderRadius: 15,
-    height: 44,
     justifyContent: 'center',
-    width: 44,
+    marginTop: 8,
   },
-  privacyCopy: { flex: 1, minWidth: 0 },
-  primary: { borderRadius: 999 },
-  restore: { marginTop: 16 },
   ctaBar: {
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     borderTopWidth: StyleSheet.hairlineWidth,
-    gap: 4,
     paddingHorizontal: 20,
-    paddingTop: 12,
+    paddingTop: 14,
   },
-  ctaTerms: { lineHeight: 18, marginBottom: 6, textAlign: 'center' },
+  primary: { borderRadius: 999 },
   primaryContent: { minHeight: 54 },
-  legalLinks: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'center',
-    marginTop: 6,
-  },
-  legal: { lineHeight: 18, paddingHorizontal: 12, textAlign: 'center' },
+  terms: { marginTop: 8, textAlign: 'center' },
   loadingContainer: {
     alignItems: 'center',
     flex: 1,

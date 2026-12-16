@@ -2,6 +2,7 @@
 
 import { FlexWidget, SvgWidget, TextWidget } from 'react-native-android-widget';
 import { widgetIconSvg } from './icons';
+import { goodDaysLabel, PlantImage, type WidgetPlant } from './PlantPanel';
 import { ProgressRingWidget } from './ProgressRingWidget';
 import { TriggerGrid } from './TriggerGrid';
 import type { WidgetPalette } from './theme';
@@ -15,6 +16,7 @@ export type LargeWidgetProps = {
   today: number;
   dailyTarget: number;
   streak: number;
+  plant: WidgetPlant | null;
   moneySaved: number;
   currencyCode: CurrencyCode;
   palette: WidgetPalette;
@@ -69,6 +71,36 @@ function RingBacking({ palette, size, children }: { palette: WidgetPalette; size
     >
       {children}
     </FlexWidget>
+  );
+}
+
+function TodayPanel({
+  today,
+  dailyTarget,
+  progress,
+  plant,
+  palette,
+}: {
+  today: number;
+  dailyTarget: number;
+  progress: number;
+  plant: WidgetPlant | null;
+  palette: WidgetPalette;
+}) {
+  if (plant) return <PlantImage plant={plant} palette={palette} size={68} />;
+  return (
+    <RingBacking palette={palette} size={64}>
+      <ProgressRingWidget
+        progress={progress}
+        size={58}
+        strokeWidth={6}
+        trackColor={palette.ringTrack}
+        fillColor={palette.primary}
+      >
+        <TextWidget text={String(today)} style={{ fontSize: 18, fontWeight: '800', color: palette.onSurface }} />
+        <TextWidget text={`of ${dailyTarget || '—'}`} style={{ fontSize: 8, color: palette.onSurfaceVariant }} />
+      </ProgressRingWidget>
+    </RingBacking>
   );
 }
 
@@ -127,7 +159,31 @@ function MetricTile({
   );
 }
 
-// The ring + "Your daily rhythm" copy sit inside their own light, full-width
+// The plant replaces the ring, so today's count moves here; the streak stays in the panel.
+function FirstMetric({
+  today,
+  streak,
+  plant,
+  palette,
+}: {
+  today: number;
+  streak: number;
+  plant: WidgetPlant | null;
+  palette: WidgetPalette;
+}) {
+  return plant ? (
+    <MetricTile
+      icon='leaf'
+      label='Today'
+      value={plant.target === null ? `${today} smoked` : `${today} of ${plant.target}`}
+      palette={palette}
+    />
+  ) : (
+    <MetricTile icon='fire' label='Current streak' value={`${streak} days`} palette={palette} />
+  );
+}
+
+// The plant and its copy sit inside their own light, full-width
 // panel in the reference designs (distinct from the plain card background the
 // buttons/metrics sit on below it) — not just a bare ring floating on the card.
 function RingPanel({
@@ -275,6 +331,7 @@ export function LargeWidget({
   today,
   dailyTarget,
   streak,
+  plant,
   moneySaved,
   currencyCode,
   palette,
@@ -341,18 +398,13 @@ export function LargeWidget({
           </FlexWidget>
         </FlexWidget>
         <RingPanel palette={palette} marginTop={10}>
-          <RingBacking palette={palette} size={64}>
-            <ProgressRingWidget
-              progress={progress}
-              size={58}
-              strokeWidth={6}
-              trackColor={palette.ringTrack}
-              fillColor={palette.primary}
-            >
-              <TextWidget text={String(today)} style={{ fontSize: 18, fontWeight: '800', color: palette.onSurface }} />
-              <TextWidget text={`of ${dailyTarget || '—'}`} style={{ fontSize: 8, color: palette.onSurfaceVariant }} />
-            </ProgressRingWidget>
-          </RingBacking>
+          <TodayPanel
+            today={today}
+            dailyTarget={dailyTarget}
+            progress={progress}
+            plant={plant}
+            palette={palette}
+          />
           <FlexWidget style={{ flex: 1, marginLeft: 10 }}>
             <TextWidget
               text={streak === 0 ? 'A new streak starts now.' : 'Tomorrow is a fresh chance.'}
@@ -373,7 +425,7 @@ export function LargeWidget({
         </RingPanel>
         <SmokedFullWidthButton palette={palette} />
         <FlexWidget style={{ flexDirection: 'row', width: 'match_parent', marginTop: 14 }}>
-          <MetricTile icon='fire' label='Current streak' value={`${streak} days`} palette={palette} variant='filled' />
+          <FirstMetric today={today} streak={streak} plant={plant} palette={palette} />
           <MetricTile icon='wallet-outline' label='Saved today' value={savedLabel} palette={palette} variant='outline' />
         </FlexWidget>
       </Card>
@@ -384,27 +436,28 @@ export function LargeWidget({
     <Card palette={palette} center>
       <Header palette={palette} />
       <RingPanel palette={palette} marginTop={12}>
-        <RingBacking palette={palette} size={64}>
-          <ProgressRingWidget
-            progress={progress}
-            size={58}
-            strokeWidth={6}
-            trackColor={palette.ringTrack}
-            fillColor={palette.primary}
-          >
-            <TextWidget text={String(today)} style={{ fontSize: 18, fontWeight: '800', color: palette.onSurface }} />
-            <TextWidget text={`of ${dailyTarget || '—'}`} style={{ fontSize: 8, color: palette.onSurfaceVariant }} />
-          </ProgressRingWidget>
-        </RingBacking>
+        <TodayPanel
+          today={today}
+          dailyTarget={dailyTarget}
+          progress={progress}
+          plant={plant}
+          palette={palette}
+        />
         <FlexWidget style={{ flex: 1, marginLeft: 10 }}>
           <TextWidget
-            text='Your daily rhythm'
+            text={plant ? goodDaysLabel(plant.goodDays) : 'Your daily rhythm'}
             style={{ fontSize: 14, fontWeight: '700', color: palette.onSurface }}
             maxLines={1}
             truncate='END'
           />
           <TextWidget
-            text={today === 0 ? 'A fresh day. Take it one choice at a time.' : 'Recorded without judgment.'}
+            text={
+              plant
+                ? plant.next
+                : today === 0
+                  ? 'A fresh day. Take it one choice at a time.'
+                  : 'Recorded without judgment.'
+            }
             style={{ fontSize: 11, color: palette.onSurfaceVariant, marginTop: 2 }}
             maxLines={2}
             truncate='END'
@@ -422,7 +475,7 @@ export function LargeWidget({
       </RingPanel>
       <ActionButtons palette={palette} />
       <FlexWidget style={{ flexDirection: 'row', width: 'match_parent', marginTop: 12 }}>
-        <MetricTile icon='fire' label='Current streak' value={`${streak} days`} palette={palette} variant='filled' />
+        <FirstMetric today={today} streak={streak} plant={plant} palette={palette} />
         <MetricTile icon='wallet-outline' label='Saved today' value={savedLabel} palette={palette} variant='outline' />
       </FlexWidget>
     </Card>

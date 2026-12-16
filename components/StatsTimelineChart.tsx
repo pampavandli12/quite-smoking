@@ -1,6 +1,7 @@
 import { type AppTheme } from '@/theme';
 import { AppSymbol, type AppSymbolName } from '@/components/AppSymbol';
 import { SafeLineChart, type SafeChartPoint } from '@/components/SafeCharts';
+import { Segmented } from '@/components/ui';
 import { useAppMotion } from '@/hooks/useAppMotion';
 import {
   calculateProgressAxisMax,
@@ -14,6 +15,7 @@ import { formatMoney, type CurrencyCode } from '@/utils/currency';
 import {
   getAverage,
   getAverageLabel,
+  getAvoidedBreakdown,
   getComparisonLabel,
   getPercentageChange,
   getSavings,
@@ -21,20 +23,13 @@ import {
   type SmokingBaseline,
   type StatsPeriod,
 } from '@/utils/statistics';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
-  Pressable,
   StyleSheet,
   useWindowDimensions,
   View,
   type LayoutChangeEvent,
 } from 'react-native';
-import Animated, {
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-  withTiming,
-} from 'react-native-reanimated';
 import { Card, Surface, Text, useTheme } from 'react-native-paper';
 
 export type { StatsPeriod } from '@/utils/statistics';
@@ -49,94 +44,22 @@ type StatsTimelineChartProps = {
   smokingSettings: SmokingBaseline | null;
 };
 
-type PeriodSelectorProps = {
-  period: StatsPeriod;
-  onPeriodChange: (period: StatsPeriod) => void;
-};
-
-const PERIODS: StatsPeriod[] = ['week', 'month', 'year'];
 const PERIOD_LABELS: Record<StatsPeriod, string> = {
   week: 'Week',
   month: 'Month',
   year: 'Year',
 };
 
-function AnimatedPeriodSelector({
-  period,
-  onPeriodChange,
-}: PeriodSelectorProps) {
-  const theme = useTheme();
-  const { reduceMotion } = useAppMotion();
-  const [width, setWidth] = useState(0);
-  const selectedIndex = PERIODS.indexOf(period);
-  const animatedPosition = useSharedValue(0);
-
-  useEffect(() => {
-    if (!width) return;
-    const target = selectedIndex * (width / PERIODS.length);
-    animatedPosition.value = reduceMotion
-      ? withTiming(target, { duration: 80 })
-      : withSpring(target, {
-          damping: 24,
-          mass: 0.8,
-          stiffness: 220,
-        });
-  }, [animatedPosition, reduceMotion, selectedIndex, width]);
-
-  const animatedBackgroundStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: animatedPosition.value }],
-  }));
-
-  return (
-    <Surface
-      style={[
-        styles.periodSelector,
-        { backgroundColor: theme.colors.surfaceVariant },
-      ]}
-      elevation={0}
-    >
-      <View
-        onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
-        style={styles.periodSelectorTrack}
-      >
-        {width > 0 && (
-          <Animated.View
-            style={[
-              styles.periodIndicator,
-              {
-                backgroundColor: theme.colors.primary,
-                width: width / PERIODS.length,
-              },
-              animatedBackgroundStyle,
-            ]}
-          />
-        )}
-        {PERIODS.map((item) => (
-          <Pressable
-            accessibilityRole='tab'
-            accessibilityState={{ selected: item === period }}
-            key={item}
-            onPress={() => onPeriodChange(item)}
-            style={styles.periodButton}
-          >
-            <Text
-              variant='labelLarge'
-              style={{
-                color:
-                  item === period
-                    ? theme.colors.onPrimary
-                    : theme.colors.onSurfaceVariant,
-                fontWeight: item === period ? '700' : '500',
-              }}
-            >
-              {PERIOD_LABELS[item]}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
-    </Surface>
-  );
-}
+const PERIOD_OPTIONS = [
+  { value: 'week', label: 'Week' },
+  { value: 'month', label: 'Month' },
+  { value: 'year', label: 'Year' },
+] as const;
+const METRIC_OPTIONS = [
+  { value: 'smoked', label: 'Smoked' },
+  { value: 'avoided', label: 'Avoided' },
+] as const;
+type Metric = (typeof METRIC_OPTIONS)[number]['value'];
 
 function SummaryCard({
   accessibilityLabel,
@@ -247,6 +170,16 @@ export default function StatsTimelineChart({
   const { width: windowWidth } = useWindowDimensions();
   const { reduceMotion } = useAppMotion();
   const [chartWidth, setChartWidth] = useState(0);
+  const [metric, setMetric] = useState<Metric>('smoked');
+  // Avoided needs a baseline to compare with.
+  const showsAvoided = metric === 'avoided' && smokingSettings !== null;
+  const values = useMemo(
+    () =>
+      showsAvoided
+        ? getAvoidedBreakdown(smokingSettings, period, chartData)
+        : chartData,
+    [chartData, period, showsAvoided, smokingSettings],
+  );
   const average = getAverage(period, currentTotal);
   const comparisonLabel = getComparisonLabel(period);
   const percentageChange = getPercentageChange(currentTotal, previousTotal);
@@ -261,7 +194,7 @@ export default function StatsTimelineChart({
   );
   const data = useMemo<SafeChartPoint[]>(
     () =>
-      chartData.map((value, index) => {
+      values.map((value, index) => {
         const fullLabel = getProgressChartFullLabel(period, index);
         return {
           value,
@@ -270,17 +203,18 @@ export default function StatsTimelineChart({
           hideDataPoint: value === 0,
           accessibilityLabel: `${fullLabel}: ${value} ${
             value === 1 ? 'cigarette' : 'cigarettes'
-          }`,
+          }${showsAvoided ? ' avoided' : ''}`,
         };
       }),
-    [chartData, labels, period],
+    [labels, period, showsAvoided, values],
   );
   const chartLayout = calculateProgressChartLayout(chartWidth, data.length);
   const chartVertical = getProgressChartVerticalLayout();
-  const axisMaximum = calculateProgressAxisMax(chartData);
-  const hasData = chartData.some((value) => value > 0);
-  const comparisonCopy =
-    previousTotal > 0
+  const axisMaximum = calculateProgressAxisMax(values);
+  const hasData = values.some((value) => value > 0);
+  const comparisonCopy = showsAvoided
+    ? 'Compared with your usual amount'
+    : previousTotal > 0
       ? `${Math.abs(percentageChange)}% ${
           percentageChange <= 0 ? 'lower' : 'higher'
         } than ${comparisonLabel}`
@@ -303,7 +237,9 @@ export default function StatsTimelineChart({
 
   return (
     <>
-      <AnimatedPeriodSelector period={period} onPeriodChange={onPeriodChange} />
+      <View style={styles.periodSelector}>
+        <Segmented onChange={onPeriodChange} options={PERIOD_OPTIONS} value={period} />
+      </View>
 
       <View
         style={[
@@ -329,7 +265,7 @@ export default function StatsTimelineChart({
         />
       </View>
 
-      {smokingSettings && (currentTotal > 0 || hasData) && (
+      {smokingSettings && (currentTotal > 0 || chartData.some((value) => value > 0)) && (
         <Card
           mode='contained'
           style={[
@@ -391,9 +327,15 @@ export default function StatsTimelineChart({
         </Card>
       )}
 
+      {smokingSettings ? (
+        <View style={styles.periodSelector}>
+          <Segmented onChange={setMetric} options={METRIC_OPTIONS} value={metric} />
+        </View>
+      ) : null}
+
       <Surface
         accessible
-        accessibilityLabel={`Smoking timeline. ${timelineSummary || 'No recorded values.'}`}
+        accessibilityLabel={`${showsAvoided ? 'Avoided' : 'Smoking'} timeline. ${timelineSummary || 'No recorded values.'}`}
         onLayout={handleChartLayout}
         style={[
           styles.chartCard,
@@ -407,7 +349,7 @@ export default function StatsTimelineChart({
         <View style={styles.chartHeading}>
           <View style={styles.chartHeadingCopy}>
             <Text variant='titleMedium' style={styles.chartTitle}>
-              Smoking timeline
+              {showsAvoided ? 'Avoided timeline' : 'Smoking timeline'}
             </Text>
             <Text variant='bodySmall' style={{ color: theme.colors.onSurfaceVariant }}>
               {period === 'week'
@@ -542,28 +484,7 @@ export default function StatsTimelineChart({
 
 const styles = StyleSheet.create({
   periodSelector: {
-    borderRadius: 20,
-    marginBottom: 16,
-    overflow: 'hidden',
-    padding: 4,
-  },
-  periodSelectorTrack: {
-    flexDirection: 'row',
-    height: 44,
-    position: 'relative',
-  },
-  periodIndicator: {
-    borderRadius: 16,
-    bottom: 0,
-    left: 0,
-    position: 'absolute',
-    top: 0,
-  },
-  periodButton: {
-    alignItems: 'center',
-    flex: 1,
-    justifyContent: 'center',
-    minHeight: 44,
+    marginBottom: 12,
   },
   summaryRow: {
     flexDirection: 'row',
@@ -575,7 +496,6 @@ const styles = StyleSheet.create({
   },
   summaryCard: {
     borderRadius: 20,
-    borderWidth: StyleSheet.hairlineWidth,
     flex: 1,
     minWidth: 0,
     overflow: 'hidden',
@@ -597,8 +517,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   savingsCard: {
-    borderRadius: 22,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 24,
     marginBottom: 16,
     overflow: 'hidden',
   },
@@ -623,8 +542,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   chartCard: {
-    borderRadius: 22,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 24,
     marginBottom: 24,
     paddingBottom: 18,
     paddingHorizontal: 4,

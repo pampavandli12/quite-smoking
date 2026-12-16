@@ -120,6 +120,38 @@ export function getSavings(
   return { cigarettesSaved, moneySaved };
 }
 
+/**
+ * Cigarettes avoided per chart bucket, using the same baseline rule as getSavings.
+ * Buckets that have not started yet are 0, and so are buckets above the baseline.
+ */
+export function getAvoidedBreakdown(
+  baseline: SmokingBaseline | null,
+  period: StatsPeriod,
+  counts: number[],
+  today = new Date(),
+): number[] {
+  if (!baseline) return counts.map(() => 0);
+  const year = today.getFullYear();
+  const month = today.getMonth();
+  const date = today.getDate();
+
+  return counts.map((count, index) => {
+    let days: number;
+    if (period === 'week') {
+      days = index <= today.getDay() ? 1 : 0;
+    } else if (period === 'month') {
+      const first = index * 7 + 1;
+      const last = index === 3 ? 31 : first + 6;
+      days = Math.max(0, Math.min(date, last) - first + 1);
+    } else if (index === month) {
+      days = date;
+    } else {
+      days = index < month ? new Date(year, index + 1, 0).getDate() : 0;
+    }
+    return days === 0 ? 0 : Math.max(0, baseline.cigarettesPerDay * days - count);
+  });
+}
+
 export function createDetailedWeeklyBreakdown(
   dayCounts: number[],
   today = new Date(),
