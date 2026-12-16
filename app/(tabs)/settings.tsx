@@ -30,7 +30,7 @@ import {
 } from '@/utils/currency';
 import { exportWeeklyReport } from '@/services/reportService';
 import { URL_LINKS } from '@/utils/constants';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect } from 'expo-router/react-navigation';
 import { router } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Alert, Linking, Platform, StyleSheet, View } from 'react-native';

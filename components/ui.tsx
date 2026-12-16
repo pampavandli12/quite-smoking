@@ -386,7 +386,7 @@ const styles = StyleSheet.create({
   metricValue: { flexDirection: 'row', gap: 4, alignItems: 'baseline', marginTop: 8 },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 28, marginBottom: 14 },
   pill: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: designTokens.radius.pill },
-  ringContent: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
+  ringContent: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   state: { alignItems: 'center', padding: 28, gap: 10 },
   stateIcon: { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center' },
   stateMessage: { textAlign: 'center', lineHeight: 21, marginBottom: 6 },

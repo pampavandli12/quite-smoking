@@ -1,7 +1,7 @@
 import type {
   BottomTabBarProps,
   BottomTabNavigationOptions,
-} from '@react-navigation/bottom-tabs';
+} from 'expo-router/js-tabs';
 import React from 'react';
 import {
   Platform,
@@ -91,7 +91,12 @@ function TabBarItem({
   );
 }
 
-function CustomTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
+function CustomTabBar({
+  state,
+  descriptors,
+  emitter,
+  navigateToTab,
+}: BottomTabBarProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { width: windowWidth } = useWindowDimensions();
@@ -160,7 +165,7 @@ function CustomTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
                 : route.name;
 
           const handlePress = () => {
-            const tabPressEvent = navigation.emit({
+            const tabPressEvent = emitter.emit({
               type: 'tabPress',
               target: route.key,
               canPreventDefault: true,
@@ -168,12 +173,12 @@ function CustomTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
 
             if (!isFocused && !tabPressEvent.defaultPrevented) {
               Haptics.selectionAsync();
-              navigation.navigate(route.name, route.params);
+              navigateToTab(route.key);
             }
           };
 
           const handleLongPress = () => {
-            navigation.emit({
+            emitter.emit({
               type: 'tabLongPress',
               target: route.key,
             });

@@ -140,7 +140,7 @@ export function AppSymbol({
           importantForAccessibility='no'
           name={symbol.fallback}
           size={size}
-          color={tint}
+          color={tint as string}
           testID={testID}
         />
       }

@@ -8,7 +8,7 @@ import {
   DarkTheme,
   DefaultTheme,
   ThemeProvider,
-} from "@react-navigation/native";
+} from "expo-router/react-navigation";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
@@ -18,6 +18,7 @@ import { Button, PaperProvider, Text } from "react-native-paper";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { AppSymbol, appSymbolSource } from "../components/AppSymbol";
 import { initializeDatabase } from "../db/client";
+import { restoreDailyCheckIn } from "../services/notificationService";
 import PurchaseService from "../services/purchases";
 import { darkTheme, lightTheme } from '@/theme';
 
@@ -47,6 +48,7 @@ export default function RootLayout() {
 
       if (success) {
         setDatabaseStatus("ready");
+        void restoreDailyCheckIn();
         return;
       }
 

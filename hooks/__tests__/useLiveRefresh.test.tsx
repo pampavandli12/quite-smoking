@@ -2,11 +2,11 @@ import { emitDataChange } from '@/services/dataEvents';
 import { AppState, type AppStateStatus } from 'react-native';
 import { useLiveRefresh } from '../useLiveRefresh';
 
-// Ships with jest-expo, without type declarations.
+// Installed without type declarations.
 const { act, create } = jest.requireActual('react-test-renderer');
 
 // A mounted screen counts as focused and an unmounted one as blurred.
-jest.mock('@react-navigation/native', () => ({
+jest.mock('expo-router/react-navigation', () => ({
   useFocusEffect: (effect: () => void) => jest.requireActual('react').useEffect(effect, [effect]),
 }));
 

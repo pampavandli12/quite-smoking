@@ -1,6 +1,7 @@
 import { getMetadataValues, setMetadataValues } from '@/db/appMetadata';
-import { resolveFeatureAccess } from '@/services/accessService';
-import PurchaseService from '@/services/purchases';
+import PurchaseService, {
+  hasActivePremiumEntitlement,
+} from '@/services/purchases';
 import {
   isRecurringPaywallDue,
   type PaywallPlacement,
@@ -39,7 +40,8 @@ export async function hasSeenOnboardingPaywall() {
 
 /**
  * Whether the automatic (recurring) paywall should be shown now. Never for
- * premium users, when purchases are unavailable, or when bypassed.
+ * premium users, when purchases are unavailable, or when bypassed. A failed
+ * status check returns null and also means no: the user may be a subscriber.
  */
 export async function shouldShowRecurringPaywall(now = Date.now()) {
   if (isPaywallBypassed()) return false;
@@ -50,8 +52,8 @@ export async function shouldShowRecurringPaywall(now = Date.now()) {
     if (!isRecurringPaywallDue(raw == null ? null : Number(raw), now)) {
       return false;
     }
-    const access = await resolveFeatureAccess();
-    return access.tier !== 'premium';
+    const customerInfo = await PurchaseService.getCustomerInfo();
+    return customerInfo !== null && !hasActivePremiumEntitlement(customerInfo);
   } catch (error) {
     console.error('Unable to decide recurring paywall:', error);
     return false;

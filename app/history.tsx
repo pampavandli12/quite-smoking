@@ -200,7 +200,7 @@ export default function HistoryPage() {
               title={errorMessage ? 'History is resting' : 'Nothing recorded yet'}
             />
           }
-          ListFooterComponent={loadingMore ? <ActivityIndicator style={styles.footer} /> : null}
+          ListFooterComponent={loadingMore ? <ActivityIndicator style={styles.footer} /> : undefined}
           onEndReached={() => load(false)}
           renderItem={({ item: row }) => {
             if (row.type === 'header') {

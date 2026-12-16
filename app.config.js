@@ -16,7 +16,6 @@ export default ({ config }) => ({
     icon: './assets/images/icon.png',
     scheme: 'quitsmoking',
     userInterfaceStyle: 'automatic',
-    newArchEnabled: true,
 
     ios: {
       supportsTablet: true,
@@ -35,7 +34,6 @@ export default ({ config }) => ({
         'android.permission.WRITE_EXTERNAL_STORAGE',
         'android.permission.SYSTEM_ALERT_WINDOW',
       ],
-      edgeToEdgeEnabled: true,
       predictiveBackGestureEnabled: false,
       package: 'com.dailyapplabs.quitsmoke',
     },

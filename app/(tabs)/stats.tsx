@@ -11,7 +11,7 @@ import StatsTimelineChart, {
   type StatsPeriod,
 } from '@/components/StatsTimelineChart';
 import { AppSymbol } from '@/components/AppSymbol';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect } from 'expo-router/react-navigation';
 import { useLiveRefresh } from '@/hooks/useLiveRefresh';
 import { useCallback, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';

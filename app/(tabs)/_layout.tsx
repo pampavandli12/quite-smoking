@@ -2,6 +2,7 @@ import CustomTabBar from '@/components/CustomTabBar';
 import { AppSymbol } from '@/components/AppSymbol';
 import { useRecurringPaywall } from '@/hooks/useRecurringPaywall';
 import { Tabs } from 'expo-router';
+import type { ColorValue } from 'react-native';
 import { useTheme } from 'react-native-paper';
 
 function HomeIcon({
@@ -9,7 +10,7 @@ function HomeIcon({
   size,
   focused,
 }: {
-  color: string;
+  color: ColorValue;
   size: number;
   focused: boolean;
 }) {
@@ -21,7 +22,7 @@ function StatsIcon({
   size,
   focused,
 }: {
-  color: string;
+  color: ColorValue;
   size: number;
   focused: boolean;
 }) {
