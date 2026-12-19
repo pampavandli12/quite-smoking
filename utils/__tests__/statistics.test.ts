@@ -5,7 +5,6 @@ import {
   getComparisonLabel,
   getCurrentPeriodLabel,
   getPercentageChange,
-  getSavings,
   getTotalLabel,
   getPreviousMonthRange,
   getPreviousYearRange,
@@ -47,57 +46,6 @@ describe('statistics calculations', () => {
       expect(getPercentageChange(current, previous)).toBe(expected);
     },
   );
-
-  test('calculates weekly savings through the current day', () => {
-    expect(
-      getSavings(
-        { cigarettesPerDay: 10, costPerCigaretteCents: 1500 },
-        'week',
-        20,
-        new Date(2026, 6, 29),
-      ),
-    ).toEqual({ cigarettesSaved: 20, moneySaved: 300 });
-  });
-
-  test('preserves negative savings when usage exceeds the baseline', () => {
-    expect(
-      getSavings(
-        { cigarettesPerDay: 1, costPerCigaretteCents: 1250 },
-        'week',
-        9,
-        new Date(2026, 6, 26),
-      ),
-    ).toEqual({ cigarettesSaved: -8, moneySaved: -100 });
-  });
-
-  test('uses elapsed calendar days for the current month', () => {
-    expect(
-      getSavings(
-        { cigarettesPerDay: 2, costPerCigaretteCents: 100 },
-        'month',
-        0,
-        new Date(2024, 1, 15),
-      ),
-    ).toEqual({ cigarettesSaved: 30, moneySaved: 30 });
-  });
-
-  test('uses elapsed calendar days for the current year', () => {
-    expect(
-      getSavings(
-        { cigarettesPerDay: 2, costPerCigaretteCents: 100 },
-        'year',
-        10,
-        new Date(2024, 1, 29),
-      ),
-    ).toEqual({ cigarettesSaved: 110, moneySaved: 110 });
-  });
-
-  test('returns zero savings without settings', () => {
-    expect(getSavings(null, 'week', 10)).toEqual({
-      cigarettesSaved: 0,
-      moneySaved: 0,
-    });
-  });
 
   test('builds the existing Sunday-first detailed weekly breakdown', () => {
     const breakdown = createDetailedWeeklyBreakdown(

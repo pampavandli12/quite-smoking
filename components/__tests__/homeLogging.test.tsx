@@ -21,6 +21,7 @@ jest.mock('@/services/homeSnapshotService', () => ({
       streak: 0,
       dailyTarget: 7,
       moneySaved: 0,
+      lifetimeSavedCents: 0,
       currencyCode: 'USD',
     }),
   ),

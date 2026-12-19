@@ -16,6 +16,7 @@ import { getHomeSnapshot, type HomeSnapshot } from '@/services/homeSnapshotServi
 import {
   detectCurrencyFromDevice,
   formatMoney,
+  formatMoneyFromCents,
   type CurrencyCode,
 } from '@/utils/currency';
 import { useLiveRefresh } from '@/hooks/useLiveRefresh';
@@ -41,6 +42,7 @@ const initialSnapshot: HomeSnapshot = {
   streak: 0,
   dailyTarget: 0,
   moneySaved: 0,
+  lifetimeSavedCents: 0,
   currencyCode: detectCurrencyFromDevice(),
 };
 
@@ -276,9 +278,25 @@ export default function HomePage() {
             })}
             icon='wallet-outline'
             tone='success'
+            trend={
+              snapshot.lifetimeSavedCents > 0
+                ? {
+                    direction: 'up',
+                    label: `${formatMoneyFromCents(snapshot.lifetimeSavedCents, currencyCode, {
+                      compact: true,
+                    })} total`,
+                  }
+                : undefined
+            }
             accessibilityLabel={`${formatMoney(snapshot.moneySaved, currencyCode, {
               compact: true,
-            })} saved today`}
+            })} saved today${
+              snapshot.lifetimeSavedCents > 0
+                ? `, ${formatMoneyFromCents(snapshot.lifetimeSavedCents, currencyCode, {
+                    compact: true,
+                  })} saved in total`
+                : ''
+            }`}
           />
         </View>
 

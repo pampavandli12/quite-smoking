@@ -84,42 +84,6 @@ export function getPercentageChange(currentTotal: number, previousTotal: number)
     : 0;
 }
 
-export function getSavings(
-  baseline: SmokingBaseline | null,
-  period: StatsPeriod,
-  currentTotal: number,
-  today = new Date(),
-) {
-  if (!baseline) {
-    return { cigarettesSaved: 0, moneySaved: 0 };
-  }
-
-  let elapsedDays: number;
-
-  if (period === 'week') {
-    elapsedDays = today.getDay() + 1;
-  } else if (period === 'month') {
-    elapsedDays = today.getDate();
-  } else {
-    const currentDateUtc = Date.UTC(
-      today.getFullYear(),
-      today.getMonth(),
-      today.getDate(),
-    );
-    const yearStartUtc = Date.UTC(today.getFullYear(), 0, 1);
-    elapsedDays =
-      Math.floor((currentDateUtc - yearStartUtc) / 86_400_000) + 1;
-  }
-
-  const cigarettesSaved =
-    baseline.cigarettesPerDay * elapsedDays - currentTotal;
-  const moneySaved = Math.round(
-    (cigarettesSaved * baseline.costPerCigaretteCents) / 100,
-  );
-
-  return { cigarettesSaved, moneySaved };
-}
-
 export function createDetailedWeeklyBreakdown(
   dayCounts: number[],
   today = new Date(),
@@ -165,4 +129,31 @@ export function getPreviousYearRange(today = new Date()) {
     start: new Date(today.getFullYear() - 1, 0, 1),
     end: new Date(today.getFullYear() - 1, 11, 31, 23, 59, 59, 999),
   };
+}
+
+export function getTriggerMessage(trigger: string) {
+  switch (trigger) {
+    case 'stress':
+      return 'Stress seems to be your biggest trigger. Try deep breathing or a short walk instead 🧘';
+    case 'coffee':
+      return 'Coffee often makes you want to smoke. How about switching to tea once a day? ☕➡️🍵';
+    case 'alcohol':
+      return "Alcohol is a strong trigger for smoking. Plan ahead if you're going out 🍺";
+    case 'after meals':
+      return 'Smoking after meals is common. Try brushing your teeth or chewing gum instead 🪥';
+    case 'boredom':
+      return 'Boredom is a sneaky trigger. Keep your hands busy with a quick hobby or game 🎮';
+    case 'work pressure':
+      return 'Work pressure often drives smoking. Step away for a 2-minute walk instead 🚶';
+    case 'driving':
+      return 'Driving can be a strong trigger. Keep sugar-free mints in your car 🚗';
+    case 'phone scrolling / gaming':
+      return 'Scrolling or gaming often pairs with smoking. Try short breaks without a cigarette 📱';
+    case 'anxiety':
+      return 'Anxiety can make you reach for cigarettes. Try a 5-minute meditation instead 🧘';
+    case 'social situations':
+      return 'Social situations can be tough. Plan your response ahead of time 👥';
+    default:
+      return `Looks like "${trigger}" is your top trigger. Can you think of a healthy alternative? 💡`;
+  }
 }

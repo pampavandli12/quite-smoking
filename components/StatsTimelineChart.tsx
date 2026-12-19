@@ -16,11 +16,10 @@ import {
   getAverageLabel,
   getComparisonLabel,
   getPercentageChange,
-  getSavings,
   getTotalLabel,
-  type SmokingBaseline,
   type StatsPeriod,
 } from '@/utils/statistics';
+import { type SavingsSummary } from '@/utils/savings';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Pressable,
@@ -46,7 +45,7 @@ type StatsTimelineChartProps = {
   onPeriodChange: (period: StatsPeriod) => void;
   period: StatsPeriod;
   previousTotal: number;
-  smokingSettings: SmokingBaseline | null;
+  periodSavings: SavingsSummary | null;
 };
 
 type PeriodSelectorProps = {
@@ -241,7 +240,7 @@ export default function StatsTimelineChart({
   onPeriodChange,
   period,
   previousTotal,
-  smokingSettings,
+  periodSavings,
 }: StatsTimelineChartProps) {
   const theme = useTheme<AppTheme>();
   const { width: windowWidth } = useWindowDimensions();
@@ -250,11 +249,8 @@ export default function StatsTimelineChart({
   const average = getAverage(period, currentTotal);
   const comparisonLabel = getComparisonLabel(period);
   const percentageChange = getPercentageChange(currentTotal, previousTotal);
-  const { cigarettesSaved, moneySaved } = getSavings(
-    smokingSettings,
-    period,
-    currentTotal,
-  );
+  const moneySaved = (periodSavings?.savedCents ?? 0) / 100;
+  const cigarettesSaved = Math.round(periodSavings?.cigarettesAvoided ?? 0);
   const labels = useMemo(
     () => getProgressChartLabels(period, chartWidth),
     [chartWidth, period],
@@ -289,12 +285,15 @@ export default function StatsTimelineChart({
     .map((item) => item.accessibilityLabel)
     .filter(Boolean)
     .join(', ');
-  const costPerCigaretteDisplay = smokingSettings?.costPerCigaretteCents
-    ? formatMoney(
-        smokingSettings.costPerCigaretteCents / 100,
-        currencyCode,
-      )
-    : formatMoney(0, currencyCode);
+  const savingsBreakdown = periodSavings
+    ? `${
+        periodSavings.singlePrice
+          ? `${formatMoney(periodSavings.priceCents / 100, currencyCode)} × `
+          : ''
+      }${Math.abs(cigarettesSaved)} ${moneySaved >= 0 ? 'avoided' : 'above baseline'}${
+        periodSavings.startedWithinRange ? ' since you started' : ''
+      }`
+    : '';
   const stackSummaryCards = windowWidth < 350;
 
   const handleChartLayout = (event: LayoutChangeEvent) => {
@@ -329,7 +328,7 @@ export default function StatsTimelineChart({
         />
       </View>
 
-      {smokingSettings && (currentTotal > 0 || hasData) && (
+      {periodSavings && periodSavings.days > 0 && (
         <Card
           mode='contained'
           style={[
@@ -383,8 +382,7 @@ export default function StatsTimelineChart({
                 {formatMoney(moneySaved, currencyCode, { compact: true })}
               </Text>
               <Text variant='bodySmall' style={{ color: theme.colors.onSurfaceVariant }}>
-                {costPerCigaretteDisplay} × {Math.abs(cigarettesSaved)}{' '}
-                {moneySaved >= 0 ? 'avoided' : 'above baseline'}
+                {savingsBreakdown}
               </Text>
             </View>
           </Card.Content>

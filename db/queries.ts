@@ -526,6 +526,46 @@ async function readSmokingSettings() {
   );
 }
 
+// Every saved baseline, oldest first. Rows are append-only, so this is the
+// dated history the savings ledger prices each day from.
+export async function readSmokingSettingsHistory() {
+  return await dbGetAllAsync<SmokingSettingsRow>(
+    `
+      SELECT
+        id,
+        cigarettes_per_day as cigarettesPerDay,
+        cost_per_cigarette_cents as costPerCigaretteCents,
+        created_at as createdAt
+      FROM user_smoking_settings
+      ORDER BY created_at ASC, id ASC
+    `,
+  );
+}
+
+// Cigarettes per local day for logs at or after startMs, keyed YYYY-MM-DD.
+export async function readDailyCountsSince(startMs: number) {
+  const rows = await dbGetAllAsync<{ day: string; count: number }>(
+    `
+      SELECT strftime(
+        '%Y-%m-%d',
+        ${TIMESTAMP_SECONDS_SQL},
+        'unixepoch',
+        'localtime'
+      ) as day, COUNT(*) as count
+      FROM smoking_log
+      WHERE ${VALID_TIMESTAMP_SQL}
+        AND ${TIMESTAMP_MS_SQL} >= ?
+      GROUP BY day
+    `,
+    [startMs],
+  );
+  const counts: Record<string, number> = {};
+  for (const row of rows ?? []) {
+    if (row.day) counts[row.day] = row.count;
+  }
+  return counts;
+}
+
 export async function getSmokingSettings() {
   try {
     return await readSmokingSettings();

@@ -1,8 +1,10 @@
 import { getSmokingSettings } from '@/db';
 import { dbGetFirstAsync, dbRunAsync } from '@/db/client';
 import { getUserPreferences } from '@/services/preferencesService';
+import { getSavingsLedger } from '@/services/savingsService';
 import type { MutationResult } from '@/services/types';
 import { formatMoneyFromCents } from '@/utils/currency';
+import { summarizeSavings } from '@/utils/savings';
 
 export type WeeklyReportPayload = {
   version: 1;
@@ -24,9 +26,10 @@ function weekStart(date = new Date()) {
 }
 
 export async function generateWeeklyReport(): Promise<WeeklyReportPayload | null> {
-  const [settings, preferences] = await Promise.all([
+  const [settings, preferences, ledger] = await Promise.all([
     getSmokingSettings(),
     getUserPreferences(),
+    getSavingsLedger(),
   ]);
   if (!settings) return null;
   const start = weekStart();
@@ -55,15 +58,16 @@ export async function generateWeeklyReport(): Promise<WeeklyReportPayload | null
      GROUP BY t.trigger ORDER BY COUNT(*) DESC LIMIT 1`,
     [start, end],
   );
-  const cigarettesAvoided = Math.max(
-    0,
-    settings.cigarettesPerDay * 7 - aggregate.total,
-  );
+  // Only the days of this week since tracking began and up to now count.
+  const weekSavings = summarizeSavings(ledger, {
+    start: new Date(start),
+    end: new Date(end),
+  });
   const payload: WeeklyReportPayload = {
     version: 1,
     ...aggregate,
-    cigarettesAvoided,
-    moneySavedCents: cigarettesAvoided * settings.costPerCigaretteCents,
+    cigarettesAvoided: Math.max(0, Math.round(weekSavings.cigarettesAvoided)),
+    moneySavedCents: Math.max(0, weekSavings.savedCents),
     topTrigger: trigger?.trigger ?? null,
   };
   await dbRunAsync(
