@@ -47,6 +47,10 @@ Use this checklist for a release candidate built from a clean checkout.
 
 ## User flows
 
+- [ ] A fresh install opens the six-slide intro before baseline and cost.
+- [ ] Closing the app before "Let's begin" shows the intro again; finishing it
+      opens setup, and the intro never returns.
+- [ ] Upgrading an install with a saved baseline never shows the intro.
 - [ ] New-user setup validates and saves the existing inputs.
 - [ ] Active subscribers route to Home.
 - [ ] Inactive users see the existing paywall.

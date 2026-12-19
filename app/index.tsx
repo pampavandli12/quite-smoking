@@ -10,6 +10,7 @@ import {
   SectionHeader,
 } from '@/components/ui';
 import { getSmokingSettings, getWeeklyBreakdown } from '@/db/queries';
+import { hasSeenIntro } from '@/services/introService';
 import {
   isPaywallBypassed,
   recordPaywallShown,
@@ -192,14 +193,15 @@ export default function SubscriptionPage() {
 
   useEffect(() => {
     void (async () => {
-      if (PAYWALL_BYPASS) {
-        router.replace('/(tabs)/home');
-        return;
-      }
       try {
         const settings = await getSmokingSettings();
         if (!settings) {
-          router.replace('/setup-smoking');
+          // Fresh installs see the intro once before entering their baseline.
+          router.replace((await hasSeenIntro()) ? '/setup-smoking' : '/intro');
+          return;
+        }
+        if (PAYWALL_BYPASS) {
+          router.replace('/(tabs)/home');
           return;
         }
         let activePlacement = parsePaywallPlacement(placementParam);
@@ -232,6 +234,10 @@ export default function SubscriptionPage() {
         setWeeklyTotal(weekly.reduce((sum, value) => sum + value, 0));
       } catch (error) {
         console.error('Error preparing Premium screen:', error);
+        if (PAYWALL_BYPASS) {
+          router.replace('/(tabs)/home');
+          return;
+        }
       }
       void checkSubscription();
       void loadOfferings();
