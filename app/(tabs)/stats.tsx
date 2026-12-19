@@ -1,7 +1,6 @@
 import {
   getDetailedWeeklyBreakdown,
   getTodayStats,
-  getSmokingSettings,
   getTop5Triggers,
   getTopTrigger,
   getYesterdayStats,
@@ -13,7 +12,7 @@ import StatsTimelineChart, {
 import { AppSymbol } from '@/components/AppSymbol';
 import { useFocusEffect } from '@react-navigation/native';
 import { useLiveRefresh } from '@/hooks/useLiveRefresh';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { Button, Card, Surface, Text, useTheme } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -21,9 +20,15 @@ import {
   getComparisonLabel,
   getCurrentPeriodLabel,
   getPercentageChange,
+  getTriggerMessage,
   type DetailedWeeklyBreakdownItem,
-  type SmokingBaseline,
 } from '@/utils/statistics';
+import { getPeriodSavings, type SavingsLedger } from '@/utils/savings';
+import {
+  getHistoryStartMs,
+  getSavingsLedger,
+} from '@/services/savingsService';
+import MoneyInsightsCard from '@/components/MoneyInsightsCard';
 import { measureDevelopmentAsync } from '@/utils/developmentPerformance';
 import {
   DailyBreakdownSection,
@@ -57,33 +62,6 @@ function getProgressMessage(today: number, yesterday: number) {
   return 'Today matches yesterday. Keep observing your patterns without judgment.';
 }
 
-function getTriggerMessage(trigger: string) {
-  switch (trigger) {
-    case 'stress':
-      return 'Stress seems to be your biggest trigger. Try deep breathing or a short walk instead 🧘';
-    case 'coffee':
-      return 'Coffee often makes you want to smoke. How about switching to tea once a day? ☕➡️🍵';
-    case 'alcohol':
-      return "Alcohol is a strong trigger for smoking. Plan ahead if you're going out 🍺";
-    case 'after meals':
-      return 'Smoking after meals is common. Try brushing your teeth or chewing gum instead 🪥';
-    case 'boredom':
-      return 'Boredom is a sneaky trigger. Keep your hands busy with a quick hobby or game 🎮';
-    case 'work pressure':
-      return 'Work pressure often drives smoking. Step away for a 2-minute walk instead 🚶';
-    case 'driving':
-      return 'Driving can be a strong trigger. Keep sugar-free mints in your car 🚗';
-    case 'phone scrolling / gaming':
-      return 'Scrolling or gaming often pairs with smoking. Try short breaks without a cigarette 📱';
-    case 'anxiety':
-      return 'Anxiety can make you reach for cigarettes. Try a 5-minute meditation instead 🧘';
-    case 'social situations':
-      return 'Social situations can be tough. Plan your response ahead of time 👥';
-    default:
-      return `Looks like "${trigger}" is your top trigger. Can you think of a healthy alternative? 💡`;
-  }
-}
-
 function getFallbackMessage() {
   return fallbackMessages[Math.floor(Math.random() * fallbackMessages.length)];
 }
@@ -102,8 +80,10 @@ export default function StatsPage() {
   const [chartData, setChartData] = useState<number[]>([0]);
   const [initialLoading, setInitialLoading] = useState(true);
   const [timelineError, setTimelineError] = useState('');
-  const [smokingSettings, setSmokingSettings] =
-    useState<SmokingBaseline | null>(null);
+  const [savingsLedger, setSavingsLedger] = useState<SavingsLedger | null>(
+    null,
+  );
+  const [historyStartMs, setHistoryStartMs] = useState<number | null>(null);
   const [currencyCode, setCurrencyCode] = useState<CurrencyCode>(
     detectCurrencyFromDevice(),
   );
@@ -163,12 +143,15 @@ export default function StatsPage() {
               }
             }
 
-            const [today, yesterday, topTrigger, settings, preferences] =
+            const [today, yesterday, topTrigger, ledger, preferences] =
               await Promise.all([
                 getTodayStats(),
                 getYesterdayStats(),
                 getTopTrigger(),
-                getSmokingSettings(),
+                getSavingsLedger().catch((error) => {
+                  console.error('Error loading savings ledger:', error);
+                  return null;
+                }),
                 getUserPreferences(),
               ]);
 
@@ -183,7 +166,17 @@ export default function StatsPage() {
                   ? getTriggerMessage(topTrigger)
                   : getFallbackMessage(),
             );
-            setSmokingSettings(settings ?? null);
+            setSavingsLedger(ledger);
+            const startMs = ledger
+              ? await getHistoryStartMs(ledger).catch((error) => {
+                  console.error('Error loading history start:', error);
+                  return ledger.trackingStartMs;
+                })
+              : null;
+            if (requestId !== statsRequestId.current) {
+              return;
+            }
+            setHistoryStartMs(startMs);
             setCurrencyCode(preferences.currencyCode);
           } catch (error) {
             console.error('Error loading stats:', error);
@@ -231,6 +224,11 @@ export default function StatsPage() {
     setSelectedPeriod(period);
   }, []);
 
+  const periodSavings = useMemo(
+    () =>
+      savingsLedger ? getPeriodSavings(savingsLedger, selectedPeriod) : null,
+    [savingsLedger, selectedPeriod],
+  );
   const comparisonLabel = getComparisonLabel(selectedPeriod);
   const currentPeriodLabel = getCurrentPeriodLabel(selectedPeriod);
 
@@ -291,8 +289,15 @@ export default function StatsPage() {
               onPeriodChange={handlePeriodChange}
               period={selectedPeriod}
               previousTotal={previousTotal}
-              smokingSettings={smokingSettings}
+              periodSavings={periodSavings}
+              historyStartMs={historyStartMs}
             />
+            {savingsLedger && (
+              <MoneyInsightsCard
+                currencyCode={currencyCode}
+                ledger={savingsLedger}
+              />
+            )}
           </>
         )}
 

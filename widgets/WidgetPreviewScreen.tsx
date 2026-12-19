@@ -24,6 +24,7 @@ const EMPTY_SNAPSHOT: HomeSnapshot = {
   streak: 0,
   dailyTarget: 0,
   moneySaved: 0,
+  lifetimeSavedCents: 0,
   currencyCode: 'USD',
 };
 

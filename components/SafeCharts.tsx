@@ -75,6 +75,22 @@ type BarProps = {
   xAxisThickness: number;
   noOfSections: number;
   isAnimated: boolean;
+  width?: number;
+  initialSpacing?: number;
+  endSpacing?: number;
+  maxValue?: number;
+  rulesColor?: string;
+  rulesType?: 'solid' | 'dashed' | 'dotted';
+  yAxisTextStyle?: object;
+  yAxisLabelWidth?: number;
+  xAxisLabelTextStyle?: object;
+  xAxisLabelsHeight?: number;
+  labelWidth?: number;
+  showValuesAsTopLabel?: boolean;
+  topLabelTextStyle?: object;
+  barBorderTopLeftRadius?: number;
+  barBorderTopRightRadius?: number;
+  disableScroll?: boolean;
 };
 
 type GiftedModule = {
