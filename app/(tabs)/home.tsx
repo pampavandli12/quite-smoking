@@ -1,5 +1,6 @@
 import { deleteSmokingLog, logSmokingEvent } from '@/db';
 import { emitDataChange } from '@/services/dataEvents';
+import DatePickerSheet from '@/components/DatePickerSheet';
 import TriggerBottomSheet from '@/components/TriggerBottomSheet';
 import { AppSymbol, appSymbolSource } from '@/components/AppSymbol';
 import {
@@ -18,9 +19,10 @@ import {
   type CurrencyCode,
 } from '@/utils/currency';
 import { useLiveRefresh } from '@/hooks/useLiveRefresh';
+import { isSameLocalDay, MIN_LOG_TIMESTAMP_MS } from '@/utils/logTimestamp';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -43,6 +45,20 @@ const initialSnapshot: HomeSnapshot = {
 };
 
 const LOAD_ERROR_MESSAGE = 'Your latest numbers could not be loaded.';
+const LOGGED_MESSAGE = 'Recorded without judgment. Your plan continues.';
+const EARLIEST_LOG_DATE = new Date(MIN_LOG_TIMESTAMP_MS);
+// Lets the trigger sheet finish sliding away before the picker modal opens.
+const PICKER_OPEN_DELAY_MS = 260;
+
+function backdatedLabel(timestamp: number) {
+  const date = new Date(timestamp);
+  const day = date.toLocaleDateString([], {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
+  return `Recorded for ${day}, ${timeLabel(timestamp)}.`;
+}
 
 function timeLabel(timestamp: number | string) {
   return new Date(timestamp).toLocaleTimeString([], {
@@ -58,9 +74,15 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true);
   const [logging, setLogging] = useState(false);
   const [triggerVisible, setTriggerVisible] = useState(false);
+  const [pickerVisible, setPickerVisible] = useState(false);
+  const [pickerNow, setPickerNow] = useState(() => new Date());
+  const [pendingTrigger, setPendingTrigger] = useState<string>();
   const [undoLogId, setUndoLogId] = useState<number>();
+  const [loggedMessage, setLoggedMessage] = useState(LOGGED_MESSAGE);
   const [errorMessage, setErrorMessage] = useState('');
   const loadRequestId = useRef(0);
+  const loggingRef = useRef(false);
+  const pickerTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [currencyCode, setCurrencyCode] = useState<CurrencyCode>(
     detectCurrencyFromDevice(),
   );
@@ -103,13 +125,25 @@ export default function HomePage() {
         : 'Recorded without judgment. Your plan continues.';
 
   const handleLog = useCallback(
-    async (trigger?: string) => {
+    async (trigger?: string, timestamp?: number) => {
+      if (loggingRef.current) return;
+      loggingRef.current = true;
       try {
         setLogging(true);
-        const result = await logSmokingEvent(trigger ? [trigger] : []);
+        const result = await logSmokingEvent(trigger ? [trigger] : [], {
+          timestamp,
+        });
         setTriggerVisible(false);
+        setPickerVisible(false);
         if (result.success) {
           setErrorMessage('');
+          // A backdated log isn't in today's activity, so say where it went.
+          setLoggedMessage(
+            timestamp !== undefined &&
+              !isSameLocalDay(new Date(timestamp), new Date())
+              ? backdatedLabel(timestamp)
+              : LOGGED_MESSAGE,
+          );
           setUndoLogId(result.logId);
           // Refreshes this screen (useLiveRefresh) and the widgets.
           emitDataChange('history');
@@ -118,11 +152,25 @@ export default function HomePage() {
           setErrorMessage('That was not recorded. Please try again.');
         }
       } finally {
+        loggingRef.current = false;
         setLogging(false);
       }
     },
     [],
   );
+
+  const handlePickDateTime = useCallback((trigger?: string) => {
+    setPendingTrigger(trigger);
+    setPickerNow(new Date());
+    setTriggerVisible(false);
+    clearTimeout(pickerTimer.current);
+    pickerTimer.current = setTimeout(
+      () => setPickerVisible(true),
+      PICKER_OPEN_DELAY_MS,
+    );
+  }, []);
+
+  useEffect(() => () => clearTimeout(pickerTimer.current), []);
 
   return (
     <>
@@ -296,7 +344,21 @@ export default function HomePage() {
         loading={logging}
         visible={triggerVisible}
         onDismiss={() => setTriggerVisible(false)}
-        onSelect={handleLog}
+        onPickDateTime={handlePickDateTime}
+        onSelect={(trigger) => void handleLog(trigger)}
+      />
+      <DatePickerSheet
+        withTime
+        confirmLabel='Log cigarette'
+        maximumDate={pickerNow}
+        minimumDate={EARLIEST_LOG_DATE}
+        onConfirm={(date) => void handleLog(pendingTrigger, date.getTime())}
+        onDismiss={() => setPickerVisible(false)}
+        selectionLabel='Logging for'
+        subtitle='Pick the day and time you smoked.'
+        title='When did you smoke?'
+        value={pickerNow}
+        visible={pickerVisible}
       />
       <Snackbar
         visible={typeof undoLogId === 'number'}
@@ -322,7 +384,7 @@ export default function HomePage() {
           },
         }}
       >
-        Recorded without judgment. Your plan continues.
+        {loggedMessage}
       </Snackbar>
       <Snackbar
         visible={errorMessage !== ''}

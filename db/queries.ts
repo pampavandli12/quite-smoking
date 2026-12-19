@@ -8,6 +8,7 @@ import {
   groupSmokingLogsWithTriggers,
   type SmokingLogWithTriggerRow,
 } from './groupSmokingLogs';
+import { resolveLogTimestamp } from '@/utils/logTimestamp';
 
 const MIN_VALID_TIMESTAMP_MS = new Date('2000-01-01T00:00:00.000Z').getTime();
 
@@ -132,11 +133,17 @@ function fillCounts(size: number, rows: BucketCountRow[]) {
 }
 
 // Insert a smoking log entry
+// `options.timestamp` lets the app record a past cigarette; omitted, the log
+// is stamped now (the widget path). Future values are clamped to now.
 export async function logSmokingEvent(
   triggers: string[] = [],
+  options: { timestamp?: number } = {},
 ): Promise<LogSmokingEventResult> {
   try {
-    const timestamp = Date.now();
+    const timestamp = resolveLogTimestamp(options.timestamp);
+    if (timestamp === null) {
+      throw new Error('Invalid smoking log timestamp.');
+    }
     const logId = await dbTransactionAsync(async (transaction) => {
       const result = await transaction.getFirstAsync<{ id: number }>(
         `

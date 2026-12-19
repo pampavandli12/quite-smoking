@@ -1,16 +1,23 @@
 import { useAppMotion } from '@/hooks/useAppMotion';
 import { appSymbolSource } from '@/components/AppSymbol';
-import { useEffect, useMemo, useState } from 'react';
+import {
+  clampToNow,
+  combineDateAndTime,
+} from '@/utils/logTimestamp';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Button,
   IconButton,
+  SegmentedButtons,
   Surface,
   Text,
   TouchableRipple,
@@ -18,12 +25,21 @@ import {
 } from 'react-native-paper';
 
 type DatePickerSheetProps = {
+  confirmLabel?: string;
   maximumDate: Date;
   minimumDate: Date;
   onConfirm: (date: Date) => void;
   onDismiss: () => void;
+  selectionLabel?: string;
+  subtitle?: string;
+  title?: string;
   value: Date;
   visible: boolean;
+  /**
+   * Also pick a time of day. `onConfirm` then gets the full date and time,
+   * kept within `minimumDate`..`maximumDate`; otherwise the start of the day.
+   */
+  withTime?: boolean;
 };
 
 type CalendarCell = {
@@ -45,6 +61,57 @@ function sameDay(first: Date, second: Date) {
   );
 }
 
+function startOfMinute(date: Date) {
+  const copy = new Date(date);
+  copy.setSeconds(0, 0);
+  return copy;
+}
+
+function withinRange(date: Date, minimum: Date, maximum: Date) {
+  const time = date.getTime();
+  return time >= minimum.getTime() && time <= maximum.getTime();
+}
+
+function TimeStepper({
+  canDecrease,
+  canIncrease,
+  label,
+  onDecrease,
+  onIncrease,
+  value,
+}: {
+  canDecrease: boolean;
+  canIncrease: boolean;
+  label: string;
+  onDecrease: () => void;
+  onIncrease: () => void;
+  value: ReactNode;
+}) {
+  return (
+    <View style={styles.stepper}>
+      <IconButton
+        accessibilityLabel={`Increase ${label}`}
+        disabled={!canIncrease}
+        icon={appSymbolSource('chevron-up')}
+        onPress={onIncrease}
+        size={20}
+        style={styles.stepperButton}
+      />
+      <Text variant='headlineSmall' style={styles.stepperValue}>
+        {value}
+      </Text>
+      <IconButton
+        accessibilityLabel={`Decrease ${label}`}
+        disabled={!canDecrease}
+        icon={appSymbolSource('chevron-down')}
+        onPress={onDecrease}
+        size={20}
+        style={styles.stepperButton}
+      />
+    </View>
+  );
+}
+
 function buildMonth(date: Date): CalendarCell[] {
   const first = new Date(date.getFullYear(), date.getMonth(), 1);
   const gridStart = new Date(first);
@@ -60,26 +127,68 @@ function buildMonth(date: Date): CalendarCell[] {
 }
 
 export default function DatePickerSheet({
+  confirmLabel = 'Use this date',
   maximumDate,
   minimumDate,
   onConfirm,
   onDismiss,
+  selectionLabel = 'Selected date',
+  subtitle = 'Pick a future date that feels meaningful and realistic.',
+  title = 'Choose your quit date',
   value,
   visible,
+  withTime = false,
 }: DatePickerSheetProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
   const { reduceMotion } = useAppMotion();
-  const [draft, setDraft] = useState(startOfDay(value));
+  const initialDraft = (date: Date) =>
+    withTime ? startOfMinute(date) : startOfDay(date);
+  const [draft, setDraft] = useState(initialDraft(value));
   const [visibleMonth, setVisibleMonth] = useState(
     new Date(value.getFullYear(), value.getMonth(), 1),
   );
 
   useEffect(() => {
     if (!visible) return;
-    setDraft(startOfDay(value));
+    setDraft(withTime ? startOfMinute(value) : startOfDay(value));
     setVisibleMonth(new Date(value.getFullYear(), value.getMonth(), 1));
-  }, [value, visible]);
+  }, [value, visible, withTime]);
+
+  // Keeps a time-mode draft inside the allowed range (never in the future
+  // when maximumDate is now).
+  const fitTime = (date: Date) => {
+    const capped = clampToNow(date, maximumDate);
+    return capped.getTime() < minimumDate.getTime()
+      ? new Date(minimumDate)
+      : startOfMinute(capped);
+  };
+
+  const selectDay = (date: Date) => {
+    if (!withTime) {
+      setDraft(startOfDay(date));
+      return;
+    }
+    setDraft(
+      fitTime(combineDateAndTime(date, draft.getHours(), draft.getMinutes())),
+    );
+  };
+
+  const shiftTime = (hours: number, minutes: number) =>
+    combineDateAndTime(draft, hours, minutes);
+  const hour = draft.getHours();
+  const minute = draft.getMinutes();
+  const isPm = hour >= 12;
+  const timeOptions = {
+    hourUp: shiftTime((hour + 1) % 24, minute),
+    hourDown: shiftTime((hour + 23) % 24, minute),
+    minuteUp: shiftTime(hour, (minute + 1) % 60),
+    minuteDown: shiftTime(hour, (minute + 59) % 60),
+    am: shiftTime(isPm ? hour - 12 : hour, minute),
+    pm: shiftTime(isPm ? hour : hour + 12, minute),
+  };
+  const allowed = (date: Date) => withinRange(date, minimumDate, maximumDate);
 
   const cells = useMemo(() => buildMonth(visibleMonth), [visibleMonth]);
   const minimum = startOfDay(minimumDate).getTime();
@@ -120,140 +229,198 @@ export default function DatePickerSheet({
               borderColor: theme.colors.outlineVariant,
               paddingBottom: Math.max(insets.bottom, 16) + 8,
             },
+            withTime && { maxHeight: height * 0.94 },
           ]}
         >
-          <View style={[styles.handle, { backgroundColor: theme.colors.outlineVariant }]} />
-          <Text variant='headlineSmall' style={styles.title}>
-            Choose your quit date
-          </Text>
-          <Text
-            variant='bodyMedium'
-            style={[styles.subtitle, { color: theme.colors.onSurfaceVariant }]}
+          <ScrollView
+            bounces={false}
+            scrollEnabled={withTime}
+            showsVerticalScrollIndicator={false}
+            style={styles.scroll}
           >
-            Pick a future date that feels meaningful and realistic.
-          </Text>
-
-          <View style={styles.monthHeader}>
-            <IconButton
-              accessibilityLabel='Previous month'
-              disabled={previousMonthDisabled}
-              icon={appSymbolSource('chevron-left')}
-              onPress={() =>
-                setVisibleMonth(
-                  (month) =>
-                    new Date(month.getFullYear(), month.getMonth() - 1, 1),
-                )
-              }
-            />
-            <Text variant='titleMedium' style={styles.monthLabel}>
-              {visibleMonth.toLocaleDateString(undefined, {
-                month: 'long',
-                year: 'numeric',
-              })}
+            <View style={[styles.handle, { backgroundColor: theme.colors.outlineVariant }]} />
+            <Text variant='headlineSmall' style={styles.title}>
+              {title}
             </Text>
-            <IconButton
-              accessibilityLabel='Next month'
-              disabled={nextMonthDisabled}
-              icon={appSymbolSource('chevron-right')}
-              onPress={() =>
-                setVisibleMonth(
-                  (month) =>
-                    new Date(month.getFullYear(), month.getMonth() + 1, 1),
-                )
-              }
-            />
-          </View>
-
-          <View style={styles.weekRow}>
-            {WEEKDAYS.map((weekday, index) => (
-              <Text
-                key={`${weekday}-${index}`}
-                variant='labelMedium'
-                style={[
-                  styles.weekday,
-                  { color: theme.colors.onSurfaceVariant },
-                ]}
-              >
-                {weekday}
-              </Text>
-            ))}
-          </View>
-
-          <View style={styles.calendar}>
-            {cells.map(({ date, inMonth }) => {
-              const timestamp = startOfDay(date).getTime();
-              const disabled =
-                !inMonth || timestamp < minimum || timestamp > maximum;
-              const selected = sameDay(date, draft);
-              return (
-                <View key={date.toISOString()} style={styles.cell}>
-                  <TouchableRipple
-                    // Remount on theme change: Android ripple hosts don't
-                    // repaint background colors until pressed.
-                    key={theme.dark ? 'dark' : 'light'}
-                    accessibilityLabel={date.toLocaleDateString(undefined, {
-                      weekday: 'long',
-                      month: 'long',
-                      day: 'numeric',
-                      year: 'numeric',
-                    })}
-                    accessibilityRole='button'
-                    accessibilityState={{ disabled, selected }}
-                    borderless
-                    disabled={disabled}
-                    onPress={() => setDraft(startOfDay(date))}
-                    style={[
-                      styles.day,
-                      selected && { backgroundColor: theme.colors.primary },
-                    ]}
-                  >
-                    <Text
-                      variant='bodyMedium'
-                      style={{
-                        color: selected
-                          ? theme.colors.onPrimary
-                          : disabled
-                            ? theme.colors.onSurfaceDisabled
-                            : theme.colors.onSurface,
-                        fontWeight: selected ? '700' : '400',
-                      }}
-                    >
-                      {inMonth ? date.getDate() : ''}
-                    </Text>
-                  </TouchableRipple>
-                </View>
-              );
-            })}
-          </View>
-
-          <Surface
-            elevation={0}
-            style={[
-              styles.selection,
-              { backgroundColor: theme.colors.primaryContainer },
-            ]}
-          >
             <Text
-              variant='labelMedium'
-              style={{ color: theme.colors.onPrimaryContainer }}
+              variant='bodyMedium'
+              style={[styles.subtitle, { color: theme.colors.onSurfaceVariant }]}
             >
-              Selected date
+              {subtitle}
             </Text>
-            <Text
-              variant='titleMedium'
+
+            <View style={styles.monthHeader}>
+              <IconButton
+                accessibilityLabel='Previous month'
+                disabled={previousMonthDisabled}
+                icon={appSymbolSource('chevron-left')}
+                onPress={() =>
+                  setVisibleMonth(
+                    (month) =>
+                      new Date(month.getFullYear(), month.getMonth() - 1, 1),
+                  )
+                }
+              />
+              <Text variant='titleMedium' style={styles.monthLabel}>
+                {visibleMonth.toLocaleDateString(undefined, {
+                  month: 'long',
+                  year: 'numeric',
+                })}
+              </Text>
+              <IconButton
+                accessibilityLabel='Next month'
+                disabled={nextMonthDisabled}
+                icon={appSymbolSource('chevron-right')}
+                onPress={() =>
+                  setVisibleMonth(
+                    (month) =>
+                      new Date(month.getFullYear(), month.getMonth() + 1, 1),
+                  )
+                }
+              />
+            </View>
+
+            <View style={styles.weekRow}>
+              {WEEKDAYS.map((weekday, index) => (
+                <Text
+                  key={`${weekday}-${index}`}
+                  variant='labelMedium'
+                  style={[
+                    styles.weekday,
+                    { color: theme.colors.onSurfaceVariant },
+                  ]}
+                >
+                  {weekday}
+                </Text>
+              ))}
+            </View>
+
+            <View style={styles.calendar}>
+              {cells.map(({ date, inMonth }) => {
+                const timestamp = startOfDay(date).getTime();
+                const disabled =
+                  !inMonth || timestamp < minimum || timestamp > maximum;
+                const selected = sameDay(date, draft);
+                return (
+                  <View key={date.toISOString()} style={styles.cell}>
+                    <TouchableRipple
+                      // Remount on theme change: Android ripple hosts don't
+                      // repaint background colors until pressed.
+                      key={theme.dark ? 'dark' : 'light'}
+                      accessibilityLabel={date.toLocaleDateString(undefined, {
+                        weekday: 'long',
+                        month: 'long',
+                        day: 'numeric',
+                        year: 'numeric',
+                      })}
+                      accessibilityRole='button'
+                      accessibilityState={{ disabled, selected }}
+                      borderless
+                      disabled={disabled}
+                      onPress={() => selectDay(date)}
+                      style={[
+                        styles.day,
+                        selected && { backgroundColor: theme.colors.primary },
+                      ]}
+                    >
+                      <Text
+                        variant='bodyMedium'
+                        style={{
+                          color: selected
+                            ? theme.colors.onPrimary
+                            : disabled
+                              ? theme.colors.onSurfaceDisabled
+                              : theme.colors.onSurface,
+                          fontWeight: selected ? '700' : '400',
+                        }}
+                      >
+                        {inMonth ? date.getDate() : ''}
+                      </Text>
+                    </TouchableRipple>
+                  </View>
+                );
+              })}
+            </View>
+
+            {withTime ? (
+              <View style={styles.timeRow}>
+                <TimeStepper
+                  canDecrease={allowed(timeOptions.hourDown)}
+                  canIncrease={allowed(timeOptions.hourUp)}
+                  label='hour'
+                  onDecrease={() => setDraft(timeOptions.hourDown)}
+                  onIncrease={() => setDraft(timeOptions.hourUp)}
+                  value={hour % 12 === 0 ? 12 : hour % 12}
+                />
+                <Text variant='headlineSmall' style={styles.timeSeparator}>
+                  :
+                </Text>
+                <TimeStepper
+                  canDecrease={allowed(timeOptions.minuteDown)}
+                  canIncrease={allowed(timeOptions.minuteUp)}
+                  label='minute'
+                  onDecrease={() => setDraft(timeOptions.minuteDown)}
+                  onIncrease={() => setDraft(timeOptions.minuteUp)}
+                  value={String(minute).padStart(2, '0')}
+                />
+                <SegmentedButtons
+                  density='small'
+                  onValueChange={(period) =>
+                    setDraft(period === 'pm' ? timeOptions.pm : timeOptions.am)
+                  }
+                  style={styles.period}
+                  value={isPm ? 'pm' : 'am'}
+                  buttons={[
+                    {
+                      value: 'am',
+                      label: 'AM',
+                      disabled: !allowed(timeOptions.am),
+                    },
+                    {
+                      value: 'pm',
+                      label: 'PM',
+                      disabled: !allowed(timeOptions.pm),
+                    },
+                  ]}
+                />
+              </View>
+            ) : null}
+
+            <Surface
+              elevation={0}
               style={[
-                styles.selectionValue,
-                { color: theme.colors.onPrimaryContainer },
+                styles.selection,
+                { backgroundColor: theme.colors.primaryContainer },
               ]}
             >
-              {draft.toLocaleDateString(undefined, {
-                weekday: 'long',
-                month: 'long',
-                day: 'numeric',
-                year: 'numeric',
-              })}
-            </Text>
-          </Surface>
+              <Text
+                variant='labelMedium'
+                style={{ color: theme.colors.onPrimaryContainer }}
+              >
+                {selectionLabel}
+              </Text>
+              <Text
+                variant='titleMedium'
+                style={[
+                  styles.selectionValue,
+                  { color: theme.colors.onPrimaryContainer },
+                ]}
+              >
+                {draft.toLocaleDateString(undefined, {
+                  weekday: 'long',
+                  month: 'long',
+                  day: 'numeric',
+                  year: 'numeric',
+                })}
+                {withTime
+                  ? `, ${draft.toLocaleTimeString(undefined, {
+                      hour: 'numeric',
+                      minute: '2-digit',
+                    })}`
+                  : ''}
+              </Text>
+            </Surface>
+          </ScrollView>
 
           <View style={styles.actions}>
             <Button mode='text' onPress={onDismiss}>
@@ -261,10 +428,12 @@ export default function DatePickerSheet({
             </Button>
             <Button
               mode='contained'
-              onPress={() => onConfirm(startOfDay(draft))}
+              onPress={() =>
+                onConfirm(withTime ? fitTime(draft) : startOfDay(draft))
+              }
               style={styles.confirm}
             >
-              Use this date
+              {confirmLabel}
             </Button>
           </View>
         </Surface>
@@ -288,6 +457,9 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 20,
     paddingTop: 12,
+  },
+  scroll: {
+    flexGrow: 0,
   },
   handle: {
     alignSelf: 'center',
@@ -337,6 +509,32 @@ const styles = StyleSheet.create({
     height: 40,
     justifyContent: 'center',
     width: 40,
+  },
+  timeRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 6,
+    justifyContent: 'center',
+    marginTop: 8,
+  },
+  stepper: {
+    alignItems: 'center',
+  },
+  stepperButton: {
+    margin: 0,
+  },
+  stepperValue: {
+    fontVariant: ['tabular-nums'],
+    fontWeight: '700',
+    minWidth: 44,
+    textAlign: 'center',
+  },
+  timeSeparator: {
+    fontWeight: '700',
+  },
+  period: {
+    marginLeft: 12,
+    width: 120,
   },
   selection: {
     borderRadius: 16,

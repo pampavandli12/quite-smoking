@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
-import { AppSymbol, type AppSymbolName } from '@/components/AppSymbol';
+import {
+  AppSymbol,
+  appSymbolSource,
+  type AppSymbolName,
+} from '@/components/AppSymbol';
 import {
   Modal,
   Pressable,
@@ -15,6 +19,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import {
+  IconButton,
   Surface,
   Text,
   TouchableRipple,
@@ -30,9 +35,14 @@ type TriggerOption = {
 type TriggerBottomSheetProps = {
   loading?: boolean;
   onDismiss: () => void;
+  /** Pick a past date and time for the log, keeping the chosen trigger. */
+  onPickDateTime: (trigger?: string) => void;
+  /** Log right now with the chosen trigger (undefined when skipped). */
   onSelect: (trigger?: string) => void;
   visible: boolean;
 };
+
+type SheetStep = 'trigger' | 'when';
 
 const ANIMATION_DURATION = 220;
 
@@ -140,9 +150,84 @@ function TriggerButton({
   );
 }
 
+function WhenButton({
+  description,
+  disabled,
+  icon,
+  label,
+  onPress,
+}: {
+  description: string;
+  disabled?: boolean;
+  icon: AppSymbolName;
+  label: string;
+  onPress: () => void;
+}) {
+  const theme = useTheme();
+  const rippleColor = theme.colors.primary.replace(/[\d.]+\)$/, '0.12)');
+  const surfaceColor = theme.colors.elevation?.level1 ?? theme.colors.surface;
+  const iconBackground = theme.dark
+    ? theme.colors.secondaryContainer
+    : theme.colors.primaryContainer;
+
+  return (
+    <Surface
+      elevation={1}
+      mode='flat'
+      style={[
+        styles.whenSurface,
+        {
+          backgroundColor: surfaceColor,
+          borderColor: theme.colors.outlineVariant,
+          opacity: disabled ? 0.54 : 1,
+        },
+      ]}
+    >
+      <TouchableRipple
+        accessibilityRole='button'
+        accessibilityLabel={label}
+        borderless
+        disabled={disabled}
+        onPress={onPress}
+        rippleColor={rippleColor}
+        style={styles.whenButton}
+      >
+        <View style={styles.whenContent}>
+          <View style={[styles.iconBox, { backgroundColor: iconBackground }]}>
+            <AppSymbol
+              name={icon}
+              size={22}
+              color={
+                theme.dark
+                  ? theme.colors.onSecondaryContainer
+                  : theme.colors.onPrimaryContainer
+              }
+            />
+          </View>
+          <View style={styles.whenCopy}>
+            <Text
+              variant='titleSmall'
+              style={[styles.whenLabel, { color: theme.colors.onSurface }]}
+            >
+              {label}
+            </Text>
+            <Text
+              variant='bodySmall'
+              style={{ color: theme.colors.onSurfaceVariant }}
+            >
+              {description}
+            </Text>
+          </View>
+        </View>
+      </TouchableRipple>
+    </Surface>
+  );
+}
+
 export default function TriggerBottomSheet({
   loading = false,
   onDismiss,
+  onPickDateTime,
   onSelect,
   visible,
 }: TriggerBottomSheetProps) {
@@ -150,11 +235,21 @@ export default function TriggerBottomSheet({
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const [isMounted, setIsMounted] = useState(visible);
+  const [step, setStep] = useState<SheetStep>('trigger');
+  const [pendingTrigger, setPendingTrigger] = useState<string>();
   const progress = useSharedValue(0);
   const rippleColor = theme.colors.primary.replace(/[\d.]+\)$/, '0.12)');
   const sheetColor = theme.colors.elevation?.level2 ?? theme.colors.surface;
 
   useEffect(() => {
+    // Start each opening at the trigger step. Reset once the close animation
+    // finishes so the sheet doesn't jump between steps while sliding away.
+    const finishClose = () => {
+      setIsMounted(false);
+      setStep('trigger');
+      setPendingTrigger(undefined);
+    };
+
     if (visible) {
       setIsMounted(true);
       progress.value = withTiming(1, { duration: ANIMATION_DURATION });
@@ -166,7 +261,7 @@ export default function TriggerBottomSheet({
       { duration: ANIMATION_DURATION },
       (finished) => {
         if (finished) {
-          runOnJS(setIsMounted)(false);
+          runOnJS(finishClose)();
         }
       },
     );
@@ -187,6 +282,11 @@ export default function TriggerBottomSheet({
   if (!isMounted) {
     return null;
   }
+
+  const chooseTrigger = (trigger?: string) => {
+    setPendingTrigger(trigger);
+    setStep('when');
+  };
 
   return (
     <Modal
@@ -216,57 +316,98 @@ export default function TriggerBottomSheet({
           ]}
         >
           <View style={styles.handle} />
-          <Text variant='headlineSmall' style={styles.title}>
-            What&apos;s your trigger?
-          </Text>
-          <Text
-            variant='bodyMedium'
-            style={[styles.subtitle, { color: theme.colors.onSurfaceVariant }]}
-          >
-            Understanding triggers helps you quit faster
-          </Text>
-
-          <View style={styles.grid}>
-            {triggerOptions.map((option) => (
-              <TriggerButton
-                disabled={loading}
-                key={option.value}
-                option={option}
-                onPress={() => onSelect(option.value)}
-              />
-            ))}
-          </View>
-
-          <Surface
-            elevation={0}
-            mode='flat'
-            style={[
-              styles.skipSurface,
-              {
-                backgroundColor: 'transparent',
-                borderColor: theme.colors.outlineVariant,
-                opacity: loading ? 0.54 : 1,
-              },
-            ]}
-          >
-            <TouchableRipple
-              accessibilityRole='button'
-              borderless
-              disabled={loading}
-              onPress={() => onSelect()}
-              rippleColor={rippleColor}
-              style={styles.skipButton}
-            >
-              <View style={styles.skipContent}>
-                <Text
-                  variant='labelLarge'
-                  style={{ color: theme.colors.onSurfaceVariant }}
-                >
-                  Skip - no specific trigger
+          {step === 'when' ? (
+            <>
+              <View style={styles.whenHeader}>
+                <IconButton
+                  accessibilityLabel='Back to triggers'
+                  disabled={loading}
+                  icon={appSymbolSource('chevron-left')}
+                  onPress={() => setStep('trigger')}
+                  style={styles.backButton}
+                />
+                <Text variant='headlineSmall' style={styles.whenTitle}>
+                  When did you smoke?
                 </Text>
               </View>
-            </TouchableRipple>
-          </Surface>
+              <Text
+                variant='bodyMedium'
+                style={[styles.subtitle, { color: theme.colors.onSurfaceVariant }]}
+              >
+                Forgot to log earlier? Pick the day and time it happened.
+              </Text>
+              <View style={styles.whenOptions}>
+                <WhenButton
+                  description='Log it with the current time'
+                  disabled={loading}
+                  icon='clock-outline'
+                  label='Now'
+                  onPress={() => onSelect(pendingTrigger)}
+                />
+                <WhenButton
+                  description='Choose an earlier day and time'
+                  disabled={loading}
+                  icon='calendar-today'
+                  label='Pick date & time'
+                  onPress={() => onPickDateTime(pendingTrigger)}
+                />
+              </View>
+            </>
+          ) : (
+            <>
+              <Text variant='headlineSmall' style={styles.title}>
+                What&apos;s your trigger?
+              </Text>
+              <Text
+                variant='bodyMedium'
+                style={[styles.subtitle, { color: theme.colors.onSurfaceVariant }]}
+              >
+                Understanding triggers helps you quit faster
+              </Text>
+
+              <View style={styles.grid}>
+                {triggerOptions.map((option) => (
+                  <TriggerButton
+                    disabled={loading}
+                    key={option.value}
+                    option={option}
+                    onPress={() => chooseTrigger(option.value)}
+                  />
+                ))}
+              </View>
+
+              <Surface
+                elevation={0}
+                mode='flat'
+                style={[
+                  styles.skipSurface,
+                  {
+                    backgroundColor: 'transparent',
+                    borderColor: theme.colors.outlineVariant,
+                    opacity: loading ? 0.54 : 1,
+                  },
+                ]}
+              >
+                <TouchableRipple
+                  accessibilityRole='button'
+                  borderless
+                  disabled={loading}
+                  onPress={() => chooseTrigger()}
+                  rippleColor={rippleColor}
+                  style={styles.skipButton}
+                >
+                  <View style={styles.skipContent}>
+                    <Text
+                      variant='labelLarge'
+                      style={{ color: theme.colors.onSurfaceVariant }}
+                    >
+                      Skip - no specific trigger
+                    </Text>
+                  </View>
+                </TouchableRipple>
+              </Surface>
+            </>
+          )}
         </Animated.View>
       </View>
     </Modal>
@@ -345,6 +486,45 @@ const styles = StyleSheet.create({
   },
   skipButton: {
     minHeight: 48,
+  },
+  whenHeader: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    marginBottom: 4,
+    marginLeft: -8,
+  },
+  backButton: {
+    margin: 0,
+  },
+  whenTitle: {
+    flex: 1,
+    fontWeight: '700',
+  },
+  whenOptions: {
+    gap: 10,
+  },
+  whenSurface: {
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
+  whenButton: {
+    minHeight: 68,
+  },
+  whenContent: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 12,
+    minHeight: 68,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  whenCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  whenLabel: {
+    fontWeight: '600',
   },
   skipContent: {
     alignItems: 'center',
