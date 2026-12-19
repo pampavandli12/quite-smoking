@@ -542,6 +542,18 @@ export async function readSmokingSettingsHistory() {
   );
 }
 
+// Earliest valid log time in ms, or null when nothing is logged.
+export async function readFirstLogTimestamp() {
+  const row = await dbGetFirstAsync<{ first: number | null }>(
+    `
+      SELECT MIN(${TIMESTAMP_MS_SQL}) as first
+      FROM smoking_log
+      WHERE ${VALID_TIMESTAMP_SQL}
+    `,
+  );
+  return row?.first ?? null;
+}
+
 // Cigarettes per local day for logs at or after startMs, keyed YYYY-MM-DD.
 export async function readDailyCountsSince(startMs: number) {
   const rows = await dbGetAllAsync<{ day: string; count: number }>(

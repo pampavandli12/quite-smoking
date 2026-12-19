@@ -24,7 +24,10 @@ import {
   type DetailedWeeklyBreakdownItem,
 } from '@/utils/statistics';
 import { getPeriodSavings, type SavingsLedger } from '@/utils/savings';
-import { getSavingsLedger } from '@/services/savingsService';
+import {
+  getHistoryStartMs,
+  getSavingsLedger,
+} from '@/services/savingsService';
 import MoneyInsightsCard from '@/components/MoneyInsightsCard';
 import { measureDevelopmentAsync } from '@/utils/developmentPerformance';
 import {
@@ -80,6 +83,7 @@ export default function StatsPage() {
   const [savingsLedger, setSavingsLedger] = useState<SavingsLedger | null>(
     null,
   );
+  const [historyStartMs, setHistoryStartMs] = useState<number | null>(null);
   const [currencyCode, setCurrencyCode] = useState<CurrencyCode>(
     detectCurrencyFromDevice(),
   );
@@ -163,6 +167,16 @@ export default function StatsPage() {
                   : getFallbackMessage(),
             );
             setSavingsLedger(ledger);
+            const startMs = ledger
+              ? await getHistoryStartMs(ledger).catch((error) => {
+                  console.error('Error loading history start:', error);
+                  return ledger.trackingStartMs;
+                })
+              : null;
+            if (requestId !== statsRequestId.current) {
+              return;
+            }
+            setHistoryStartMs(startMs);
             setCurrencyCode(preferences.currencyCode);
           } catch (error) {
             console.error('Error loading stats:', error);
@@ -276,6 +290,7 @@ export default function StatsPage() {
               period={selectedPeriod}
               previousTotal={previousTotal}
               periodSavings={periodSavings}
+              historyStartMs={historyStartMs}
             />
             {savingsLedger && (
               <MoneyInsightsCard

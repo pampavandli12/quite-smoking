@@ -1,4 +1,4 @@
-import type { StatsPeriod } from '@/utils/statistics';
+import { getPeriodStart, type StatsPeriod } from '@/utils/statistics';
 
 /**
  * Savings ledger: one entry per local day since the user set their baseline.
@@ -64,7 +64,9 @@ export type MoneyInsights = {
   fullDays: number;
   pace7dCents: number | null;
   pace30dCents: number | null;
+  /** Saved so far this month plus the 30-day pace for the rest of it. */
   projectedMonthCents: number | null;
+  /** The 30-day pace over the next 365 days. */
   projectedYearCents: number | null;
   nextMilestone: SavingsMilestone | null;
 };
@@ -215,16 +217,6 @@ export function summarizeSavings(
   return summary;
 }
 
-export function getPeriodStart(period: StatsPeriod, now = new Date()) {
-  if (period === 'week') {
-    return new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay());
-  }
-  if (period === 'month') {
-    return new Date(now.getFullYear(), now.getMonth(), 1);
-  }
-  return new Date(now.getFullYear(), 0, 1);
-}
-
 export function getPeriodSavings(
   ledger: SavingsLedger,
   period: StatsPeriod,
@@ -234,12 +226,12 @@ export function getPeriodSavings(
 }
 
 const MILESTONES: { days: number; label: string }[] = [
-  { days: 1, label: 'A day of your old habit' },
-  { days: 7, label: 'A week of your old habit' },
-  { days: 30, label: 'A month of your old habit' },
-  { days: 90, label: '3 months of your old habit' },
-  { days: 180, label: '6 months of your old habit' },
-  { days: 365, label: 'A year of your old habit' },
+  { days: 1, label: "a day's cigarettes" },
+  { days: 7, label: "a week's cigarettes" },
+  { days: 30, label: "a month's cigarettes" },
+  { days: 90, label: "3 months' cigarettes" },
+  { days: 180, label: "6 months' cigarettes" },
+  { days: 365, label: "a year's cigarettes" },
 ];
 
 export function getNextMilestone(
@@ -259,7 +251,7 @@ export function getNextMilestone(
   const years = Math.floor(saved / (365 * dailyBaselineCents)) + 1;
   const targetCents = years * 365 * dailyBaselineCents;
   return {
-    label: `${years} years of your old habit`,
+    label: `${years} years' cigarettes`,
     targetCents,
     progress: saved / targetCents,
   };
@@ -272,6 +264,17 @@ function averageSaved(days: LedgerDay[]) {
   return Math.round(
     days.reduce((sum, day) => sum + day.savedCents, 0) / days.length,
   );
+}
+
+/** Days left in the current month, counting the unelapsed part of today. */
+export function getRemainingDaysInMonth(now = new Date()) {
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const startOfTomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const todayLeft =
+    (startOfTomorrow.getTime() - now.getTime()) /
+    (startOfTomorrow.getTime() - startOfToday.getTime());
+  return daysInMonth - now.getDate() + todayLeft;
 }
 
 export function getMoneyInsights(
@@ -298,7 +301,11 @@ export function getMoneyInsights(
     fullDays: fullDays.length,
     pace7dCents,
     pace30dCents,
-    projectedMonthCents: pace30dCents === null ? null : pace30dCents * 30,
+    projectedMonthCents:
+      pace30dCents === null
+        ? null
+        : getPeriodSavings(ledger, 'month', now).savedCents +
+          Math.round(pace30dCents * getRemainingDaysInMonth(now)),
     projectedYearCents: pace30dCents === null ? null : pace30dCents * 365,
     nextMilestone: getNextMilestone(
       lifetime.savedCents,

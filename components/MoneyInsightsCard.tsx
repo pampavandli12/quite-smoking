@@ -13,6 +13,23 @@ import { useCallback, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Button, Card, ProgressBar, Text, useTheme } from 'react-native-paper';
 
+/** "today", "19 Sep", or "19 Sep 2025" when the year isn't the current one. */
+export function formatTrackingStart(startMs: number, now = new Date()) {
+  const start = new Date(startMs);
+  if (
+    start.getFullYear() === now.getFullYear() &&
+    start.getMonth() === now.getMonth() &&
+    start.getDate() === now.getDate()
+  ) {
+    return 'today';
+  }
+  return start.toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    ...(start.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}),
+  });
+}
+
 type MoneyInsightsCardProps = {
   ledger: SavingsLedger;
   currencyCode: CurrencyCode;
@@ -58,7 +75,11 @@ export default function MoneyInsightsCard({
   const { lifetime, nextMilestone } = insights;
   const lifetimeSaved = Math.max(0, lifetime.savedCents);
   const ratePercent = Math.round(insights.savingsRate * 100);
-  const daysTracked = Math.max(1, Math.ceil(ledger.days.reduce((sum, day) => sum + day.fraction, 0)));
+  const toGoCents = nextMilestone
+    ? Math.max(0, nextMilestone.targetCents - lifetimeSaved)
+    : 0;
+  const since = formatTrackingStart(ledger.trackingStartMs);
+  const sinceLabel = `Saved since ${since}`;
 
   return (
     <Card
@@ -79,12 +100,10 @@ export default function MoneyInsightsCard({
 
         <View
           accessible
-          accessibilityLabel={`${money(lifetimeSaved)} saved since you started, over ${daysTracked} ${
-            daysTracked === 1 ? 'day' : 'days'
-          }`}
+          accessibilityLabel={`${money(lifetimeSaved)} saved since ${since}`}
         >
           <Text variant='labelLarge' style={{ color: theme.colors.onSurfaceVariant }}>
-            Saved since you started
+            {sinceLabel}
           </Text>
           <Text
             variant='displaySmall'
@@ -96,28 +115,28 @@ export default function MoneyInsightsCard({
           </Text>
         </View>
         <Text variant='bodyMedium' style={[styles.copy, { color: theme.colors.onSurfaceVariant }]}>
-          You spent {money(lifetime.spentCents)} of the{' '}
-          {money(lifetime.baselineCostCents)} your old habit would have cost.
+          Your old habit would have cost {money(lifetime.baselineCostCents)}. You spent{' '}
+          {money(lifetime.spentCents)}.
         </Text>
 
         {allowed ? (
           <>
             <InsightRow
-              label='Kept of your usual spend'
+              label='Spent less than usual'
               value={`${Math.max(0, ratePercent)}%`}
             />
             {insights.pace7dCents !== null && insights.pace30dCents !== null ? (
               <>
                 <InsightRow
-                  label='Saving per day (last 7 days)'
+                  label='Average saved per day (last 7 days)'
                   value={money(Math.max(0, insights.pace7dCents))}
                 />
                 <InsightRow
-                  label='On pace for this month'
+                  label='Expected savings this month'
                   value={money(Math.max(0, insights.projectedMonthCents ?? 0))}
                 />
                 <InsightRow
-                  label='On pace for a year'
+                  label='Expected savings in the next 12 months'
                   value={money(Math.max(0, insights.projectedYearCents ?? 0))}
                 />
               </>
@@ -126,19 +145,21 @@ export default function MoneyInsightsCard({
                 variant='bodySmall'
                 style={[styles.copy, { color: theme.colors.onSurfaceVariant }]}
               >
-                Pace and projections appear after {MIN_DAYS_FOR_PROJECTION} full days of tracking.
+                Daily average and expected savings appear after {MIN_DAYS_FOR_PROJECTION} full days of tracking.
               </Text>
             )}
             {nextMilestone && (
               <View
                 style={styles.milestone}
                 accessible
-                accessibilityLabel={`Next milestone: ${nextMilestone.label}, ${money(
+                accessibilityLabel={`Next goal: save ${nextMilestone.label}, ${money(
                   nextMilestone.targetCents,
-                )}. ${Math.round(nextMilestone.progress * 100)}% there.`}
+                )}. ${money(toGoCents)} to go.`}
               >
                 <View style={styles.row}>
-                  <Text variant='bodyMedium'>Next: {nextMilestone.label}</Text>
+                  <Text variant='bodyMedium' style={styles.goalLabel}>
+                    Next goal: save {nextMilestone.label}
+                  </Text>
                   <Text variant='titleSmall'>{money(nextMilestone.targetCents)}</Text>
                 </View>
                 <ProgressBar
@@ -146,13 +167,19 @@ export default function MoneyInsightsCard({
                   color={theme.appColors.success}
                   style={styles.progress}
                 />
+                <Text
+                  variant='bodySmall'
+                  style={[styles.toGo, { color: theme.colors.onSurfaceVariant }]}
+                >
+                  {money(toGoCents)} to go
+                </Text>
               </View>
             )}
           </>
         ) : (
           <>
             <Text variant='bodyMedium' style={[styles.copy, { color: theme.colors.onSurfaceVariant }]}>
-              Premium shows your daily saving pace, monthly and yearly projections, and your next savings milestone.
+              Premium shows your average saved per day, expected savings for the month and year, and your next savings goal.
             </Text>
             <Button
               mode='outlined'
@@ -196,6 +223,13 @@ const styles = StyleSheet.create({
   },
   milestone: {
     marginTop: 8,
+  },
+  goalLabel: {
+    flex: 1,
+    marginRight: 12,
+  },
+  toGo: {
+    marginTop: 6,
   },
   progress: {
     borderRadius: 4,

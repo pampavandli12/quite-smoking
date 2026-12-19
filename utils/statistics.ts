@@ -22,20 +22,49 @@ const DAY_NAMES = [
   'Saturday',
 ];
 
-export function getAverage(period: StatsPeriod, total: number) {
+const DAY_MS = 86_400_000;
+const DAYS_PER_MONTH = 365.25 / 12;
+
+export function getPeriodStart(period: StatsPeriod, now = new Date()) {
+  if (period === 'week') {
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay());
+  }
+  if (period === 'month') {
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  }
+  return new Date(now.getFullYear(), 0, 1);
+}
+
+/**
+ * Average per day (week), per week (month) or per month (year).
+ *
+ * With `trackingStartMs`, divides by the time actually elapsed in the period
+ * since tracking began (at least one unit), so a part-finished period or a
+ * new user isn't averaged over time that hasn't happened yet. Without it,
+ * divides by the whole period (7 days, 4 weeks, 12 months).
+ */
+export function getAverage(
+  period: StatsPeriod,
+  total: number,
+  options?: { trackingStartMs: number | null; now?: Date },
+) {
   if (total <= 0) {
     return 0;
   }
 
-  if (period === 'week') {
-    return Math.round(total / 7);
+  if (!options) {
+    return Math.round(total / (period === 'week' ? 7 : period === 'month' ? 4 : 12));
   }
 
-  if (period === 'month') {
-    return Math.round(total / 4);
-  }
+  const now = options.now ?? new Date();
+  const from = Math.max(
+    getPeriodStart(period, now).getTime(),
+    options.trackingStartMs ?? -Infinity,
+  );
+  const elapsedDays = Math.max(0, now.getTime() - from) / DAY_MS;
+  const unitDays = period === 'week' ? 1 : period === 'month' ? 7 : DAYS_PER_MONTH;
 
-  return Math.round(total / 12);
+  return Math.round(total / Math.max(1, elapsedDays / unitDays));
 }
 
 export function getComparisonLabel(period: StatsPeriod) {

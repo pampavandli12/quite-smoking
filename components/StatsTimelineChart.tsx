@@ -46,6 +46,8 @@ type StatsTimelineChartProps = {
   period: StatsPeriod;
   previousTotal: number;
   periodSavings: SavingsSummary | null;
+  /** Earliest of baseline setup and first log; averages divide by time since then. */
+  historyStartMs: number | null;
 };
 
 type PeriodSelectorProps = {
@@ -168,10 +170,12 @@ function SummaryCard({
     >
       <Card.Content style={styles.summaryContent}>
         <View style={styles.summaryHeading}>
+          {/* flex: 1 sizes the label from the row, not from Android's text
+              measurement, which can come back too narrow and hide line two. */}
           <Text
             numberOfLines={2}
             variant='labelLarge'
-            style={{ color: theme.colors.onSurfaceVariant }}
+            style={[styles.summaryLabel, { color: theme.colors.onSurfaceVariant }]}
           >
             {label}
           </Text>
@@ -241,12 +245,15 @@ export default function StatsTimelineChart({
   period,
   previousTotal,
   periodSavings,
+  historyStartMs,
 }: StatsTimelineChartProps) {
   const theme = useTheme<AppTheme>();
   const { width: windowWidth } = useWindowDimensions();
   const { reduceMotion } = useAppMotion();
   const [chartWidth, setChartWidth] = useState(0);
-  const average = getAverage(period, currentTotal);
+  const average = getAverage(period, currentTotal, {
+    trackingStartMs: historyStartMs,
+  });
   const comparisonLabel = getComparisonLabel(period);
   const percentageChange = getPercentageChange(currentTotal, previousTotal);
   const moneySaved = (periodSavings?.savedCents ?? 0) / 100;
@@ -581,6 +588,9 @@ const styles = StyleSheet.create({
   summaryContent: {
     minHeight: 126,
     paddingVertical: 14,
+  },
+  summaryLabel: {
+    flex: 1,
   },
   summaryHeading: {
     alignItems: 'flex-start',

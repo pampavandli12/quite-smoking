@@ -4,6 +4,7 @@ import {
   getMoneyInsights,
   getNextMilestone,
   getPeriodSavings,
+  getRemainingDaysInMonth,
   summarizeSavings,
   type SavingsSettingsRow,
 } from '@/utils/savings';
@@ -172,7 +173,9 @@ describe('getMoneyInsights', () => {
 
     expect(insights.fullDays).toBe(3);
     expect(insights.pace7dCents).toBe(500);
-    expect(insights.projectedMonthCents).toBe(15000);
+    // Month so far: Jan 1–3 (1500) + half of Jan 4 (500) = 2000,
+    // then 27.5 days left × 500 a day = 13750.
+    expect(insights.projectedMonthCents).toBe(15750);
     expect(insights.projectedYearCents).toBe(182500);
     expect(insights.todaySavedCents).toBe(500);
     expect(insights.savingsRate).toBeCloseTo(2000 / 3500);
@@ -182,16 +185,38 @@ describe('getMoneyInsights', () => {
 describe('getNextMilestone', () => {
   test('walks the ladder of baseline spend', () => {
     expect(getNextMilestone(0, 1000)).toEqual({
-      label: 'A day of your old habit',
+      label: "a day's cigarettes",
       targetCents: 1000,
       progress: 0,
     });
     expect(getNextMilestone(3500, 1000)?.targetCents).toBe(7000);
     expect(getNextMilestone(400_000, 1000)).toEqual({
-      label: '2 years of your old habit',
+      label: "2 years' cigarettes",
       targetCents: 730_000,
       progress: 400_000 / 730_000,
     });
     expect(getNextMilestone(100, 0)).toBeNull();
+  });
+});
+
+describe('getRemainingDaysInMonth', () => {
+  test('counts whole days after today plus what is left of today', () => {
+    expect(getRemainingDaysInMonth(at(2026, 11, 19, 12))).toBe(12.5);
+    expect(getRemainingDaysInMonth(at(2026, 1, 28, 0))).toBe(1);
+    expect(getRemainingDaysInMonth(at(2026, 0, 1, 18))).toBe(30.25);
+  });
+
+  test('projects the month from month-to-date when tracking began mid-month', () => {
+    const now = at(2026, 11, 19, 12);
+    const ledger = buildSavingsLedger({
+      settingsHistory: [setting(at(2026, 11, 10), 10, 100)],
+      dailyCounts: {},
+      now,
+    });
+    const insights = getMoneyInsights(ledger, now);
+
+    // Dec 10–18 full (9 × 1000) + half of Dec 19 (500) so far,
+    // plus 12.5 days left × 1000.
+    expect(insights.projectedMonthCents).toBe(9500 + 12500);
   });
 });

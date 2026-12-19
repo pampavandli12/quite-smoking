@@ -10,7 +10,41 @@ import { SafeBarChart } from '@/components/SafeCharts';
 import { Button, Card, Text, useTheme } from 'react-native-paper';
 import { resolveFeatureAccess } from '@/services/accessService';
 import { useLiveRefresh } from '@/hooks/useLiveRefresh';
+import { useAppMotion } from '@/hooks/useAppMotion';
 import { router } from 'expo-router';
+
+const Y_AXIS_LABEL_WIDTH = 32;
+const CHART_SECTIONS = 3;
+const MAX_BAR_WIDTH = 56;
+
+/** Rounds a peak up to a clean axis maximum (three sections of 1/2/5 × 10^n). */
+export function getPeakAxisMax(peak: number) {
+  const rawStep = Math.max(1, (peak * 1.2) / CHART_SECTIONS);
+  const magnitude = 10 ** Math.floor(Math.log10(rawStep));
+  const step =
+    [1, 2, 5, 10].map((factor) => factor * magnitude).find((value) => value >= rawStep) ??
+    10 * magnitude;
+  return step * CHART_SECTIONS;
+}
+
+/** Centres the bars in the plot so the gridlines span the whole card. */
+export function getPeakChartLayout(containerWidth: number, barCount: number) {
+  const plotWidth = Math.max(0, containerWidth - Y_AXIS_LABEL_WIDTH - 12);
+  const count = Math.max(1, barCount);
+  const barWidth = Math.min(MAX_BAR_WIDTH, plotWidth / (count * 2.5));
+  const spacing = count > 1 ? barWidth * 1.5 : 0;
+  const span = count * barWidth + (count - 1) * spacing;
+  const sideSpacing = Math.max(0, (plotWidth - span) / 2);
+  return {
+    // The library draws gridlines `endSpacing` past `width`, so subtract it
+    // to make them exactly `plotWidth` long.
+    chartWidth: plotWidth - sideSpacing,
+    barWidth,
+    spacing,
+    initialSpacing: sideSpacing,
+    endSpacing: sideSpacing,
+  };
+}
 
 function hourLabel(hour: number) {
   const suffix = hour >= 12 ? 'PM' : 'AM';
@@ -22,6 +56,8 @@ export default function AdvancedInsights() {
   const [peak, setPeak] = useState<PeakWindow[]>([]);
   const [coping, setCoping] = useState<CopingEffectiveness[]>([]);
   const [allowed, setAllowed] = useState(false);
+  const [chartWidth, setChartWidth] = useState(0);
+  const { reduceMotion } = useAppMotion();
 
   const load = useCallback(() => {
     Promise.all([
@@ -108,21 +144,45 @@ export default function AdvancedInsights() {
             <Text style={styles.copy}>
               Your most frequently recorded time is around {hourLabel(peak[0].hour)}.
             </Text>
-            <View accessible accessibilityLabel={`Peak smoking hours: ${peak.map((item) => `${hourLabel(item.hour)}, ${item.count}`).join('; ')}`}>
-              <SafeBarChart
-                data={peak.map((item) => ({
-                  value: item.count,
-                  label: hourLabel(item.hour),
-                  frontColor: theme.colors.primary,
-                }))}
-                height={130}
-                barWidth={42}
-                spacing={36}
-                yAxisThickness={0}
-                xAxisThickness={0}
-                noOfSections={3}
-                isAnimated
-              />
+            <View
+              accessible
+              accessibilityLabel={`Peak smoking hours: ${peak.map((item) => `${hourLabel(item.hour)}, ${item.count}`).join('; ')}`}
+              onLayout={(event) => setChartWidth(Math.floor(event.nativeEvent.layout.width))}
+            >
+              {chartWidth > 0 && (() => {
+                const layout = getPeakChartLayout(chartWidth, peak.length);
+                const axisStyle = { color: theme.colors.onSurfaceVariant, fontSize: 11 };
+                return (
+                  <SafeBarChart
+                    data={peak.map((item) => ({
+                      value: item.count,
+                      label: hourLabel(item.hour),
+                      frontColor: theme.colors.primary,
+                    }))}
+                    barWidth={layout.barWidth}
+                    disableScroll
+                    endSpacing={layout.endSpacing}
+                    height={130}
+                    initialSpacing={layout.initialSpacing}
+                    isAnimated={!reduceMotion}
+                    maxValue={getPeakAxisMax(Math.max(...peak.map((item) => item.count)))}
+                    noOfSections={CHART_SECTIONS}
+                    barBorderTopLeftRadius={6}
+                    barBorderTopRightRadius={6}
+                    rulesColor={theme.colors.outlineVariant}
+                    rulesType='dashed'
+                    showValuesAsTopLabel
+                    spacing={layout.spacing}
+                    topLabelTextStyle={{ color: theme.colors.onSurface, fontSize: 12 }}
+                    width={layout.chartWidth}
+                    xAxisLabelTextStyle={axisStyle}
+                    xAxisThickness={0}
+                    yAxisLabelWidth={Y_AXIS_LABEL_WIDTH}
+                    yAxisTextStyle={axisStyle}
+                    yAxisThickness={0}
+                  />
+                );
+              })()}
             </View>
           </>
         )}

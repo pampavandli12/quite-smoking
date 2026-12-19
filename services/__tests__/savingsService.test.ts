@@ -1,12 +1,14 @@
 const mockReadSettingsHistory = jest.fn();
 const mockReadDailyCounts = jest.fn();
+const mockReadFirstLog = jest.fn();
 
 jest.mock('@/db', () => ({
   readSmokingSettingsHistory: () => mockReadSettingsHistory(),
   readDailyCountsSince: (startMs: number) => mockReadDailyCounts(startMs),
+  readFirstLogTimestamp: () => mockReadFirstLog(),
 }));
 
-import { getSavingsLedger } from '@/services/savingsService';
+import { getHistoryStartMs, getSavingsLedger } from '@/services/savingsService';
 
 describe('getSavingsLedger', () => {
   beforeEach(() => {
@@ -36,5 +38,29 @@ describe('getSavingsLedger', () => {
     expect(mockReadDailyCounts).toHaveBeenCalledWith(first);
     expect(ledger.baselinePerDay).toBe(10);
     expect(ledger.days[0]).toMatchObject({ smoked: 4, priceCents: 200, savedCents: 1200 });
+  });
+});
+
+describe('getHistoryStartMs', () => {
+  const ledgerStartingAt = (trackingStartMs: number | null) => ({
+    trackingStartMs,
+    baselinePerDay: 0,
+    currentPriceCents: 0,
+    days: [],
+  });
+
+  test('uses a backdated log that predates setup', async () => {
+    mockReadFirstLog.mockResolvedValue(1000);
+    await expect(getHistoryStartMs(ledgerStartingAt(5000))).resolves.toBe(1000);
+  });
+
+  test('uses setup when it comes first', async () => {
+    mockReadFirstLog.mockResolvedValue(9000);
+    await expect(getHistoryStartMs(ledgerStartingAt(5000))).resolves.toBe(5000);
+  });
+
+  test('is null with no baseline and no logs', async () => {
+    mockReadFirstLog.mockResolvedValue(null);
+    await expect(getHistoryStartMs(ledgerStartingAt(null))).resolves.toBeNull();
   });
 });
